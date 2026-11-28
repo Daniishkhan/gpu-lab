@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="topic" content="01.03">
-  <meta name="status" content="outline">
   <title>Everyday NumPy: slicing, axis, broadcasting &amp; masks</title>
   <script>try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem("gpu-lab:theme")) || "dark"; } catch (e) {}</script>
   <link rel="stylesheet" href="../../../assets/style.css">
@@ -19,29 +18,343 @@
 <header class="chapter-head">
   <div class="eyebrow">Phase 0B · Subject 01 · Vectors, Matrices, NumPy &amp; GPU Hardware</div>
   <h1>Everyday NumPy: slicing, axis, broadcasting &amp; masks</h1>
-  <div class="meta"><span><span class="kind k-outline">Outline</span> ready for zero-abstraction teach or full chapter</span><span><span class="badge P0">P0</span></span></div>
+  <div class="meta">
+    <span><span class="badge P0">P0</span> Everyday tensor fluency</span>
+    <span>about 18 minutes</span>
+    <span>7 quick checks · 1 CPU exercise</span>
+  </div>
 </header>
 
-<p>Practical NumPy fluency: <code>.shape</code>/<code>.ndim</code>, 2D row/col slicing, <code>axis=0</code> vs. <code>axis=1</code> reductions, intuitive broadcasting (<code>X + bias</code>, centering columns, spotting silent shape traps), and boolean/causal masks.</p>
+<p>Real ML code spends half its lines reshaping, slicing, reducing, broadcasting, and masking arrays. You do not need to memorize hundreds of NumPy functions to read or write PyTorch fluently — five everyday habits cover 90% of daily ML work: <b>2D slicing</b>, <b><code>axis=0</code> vs. <code>axis=1</code></b>, <b>broadcasting</b>, <b>boolean/causal masks</b>, and knowing when a slice is a live <b>view</b> instead of a copy.</p>
 
-<div class="outline-banner">
-  <div>
-    <b>Zero-abstraction blueprint ready.</b> Study this interactively with Gemini (starting from small 2×3 toy examples), or expand it into a full visual chapter.
-  </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button class="btn primary" type="button" data-copy="teach me everyday NumPy: slicing, axis, broadcasting & masks from first principles with a small 2x3 toy example">Copy teach prompt</button>
-    <button class="btn" type="button" data-copy="write the full visual chapter for 01.03 (Everyday NumPy: slicing, axis, broadcasting & masks) following write-chapter, visuals-and-layout, and review-chapter">Copy write-chapter prompt</button>
-  </div>
+<div class="learn-list">
+  <h4>By the end you'll be able to</h4>
+  <ol>
+    <li>Read <code>.shape</code>, <code>.ndim</code>, and 2D slices (<code>M[0, :]</code>, <code>M[:, 1]</code>, <code>M[:, -1]</code>) at a glance like coordinates on a spreadsheet.</li>
+    <li>Predict the output shape and values of <code>axis=0</code>, <code>axis=1</code>, <code>axis=-1</code>, and <code>keepdims=True</code> reductions without guessing.</li>
+    <li>Apply right-aligned <b>broadcasting</b> (<code>X + bias</code>, column centering) and catch the silent <code>(N, 1) - (N,) → (N, N)</code> shape bug before it wrecks a loss calculation.</li>
+    <li>Build element-wise <b>ReLU</b> masks (<code>np.maximum(x, 0.0)</code>) and upper-triangle <b>causal masks</b> (<code>-inf</code> for <code>col &gt; row</code>) — and avoid NumPy's live-view mutation trap.</li>
+  </ol>
 </div>
 
-<h2 id="s1"><span class="sec-num">1</span>Planned no-abstraction arc</h2>
+<p class="muted small">How to read this: work top to bottom and answer every quick check before moving on. Builds on <a href="matrix-multiply-and-shapes.html">Matrix multiplication &amp; tensor shapes</a>.</p>
+
+<!-- ============================================================ -->
+<h2 id="s1"><span class="sec-num">1</span><span>Reading 2D arrays like a spreadsheet: <code>.shape</code> and comma slicing</span></h2>
+
+<div class="story">
+  <p>In plain Python, pulling column 1 out of a 2D table requires a list comprehension: <code>[row[1] for row in M]</code>. Pulling a 2×2 sub-block takes a nested loop. Every extra axis adds another layer of boilerplate.</p>
+  <p>NumPy treats a 2D array like a <b>Spreadsheet Grid</b>: <b>axis 0</b> runs top-to-bottom (rows) and <b>axis 1</b> runs left-to-right (columns). Put a comma between the row slice and the column slice — <code>M[rows, cols]</code> — and grab any row, column, or rectangular block in one expression.</p>
+</div>
+
+<pre><code>import numpy as np
+
+M = np.array([[10, 20, 30],
+              [40, 50, 60]])   # shape: (2, 3), ndim: 2
+
+M[0, :]    # array([10, 20, 30])   row 0      -> shape (3,)
+M[:, 1]    # array([20, 50])       column 1   -> shape (2,)
+M[:, -1]   # array([30, 60])       last col   -> shape (2,)
+M[:, 1:]   # array([[20, 30],
+           #        [50, 60]])     cols 1..2  -> shape (2, 2)</code></pre>
+
+<div class="figure">
+  <svg class="viz" viewBox="0 0 680 225" style="max-width:680px;margin:0 auto" role="img" aria-label="2 by 3 NumPy spreadsheet grid showing axis 0 rows, axis 1 columns, row slice M[0, :], column slice M[:, 1], and sub-block M[:, 1:]">
+    <!-- Left: M grid -->
+    <rect x="14" y="14" width="320" height="197" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="180" y="38" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--text-strong)" text-anchor="middle">M.shape == (2, 3)</text>
+    <text x="186" y="58" font-family="var(--ui)" font-size="11.5" fill="var(--muted)" text-anchor="middle">axis 1 (columns) →</text>
+    <text x="34" y="132" font-family="var(--ui)" font-size="11.5" fill="var(--muted)" text-anchor="middle" transform="rotate(-90 34 132)">axis 0 (rows) ↓</text>
+
+    <!-- Column headers -->
+    <text x="108" y="76" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="middle">col 0</text>
+    <text x="186" y="76" font-family="var(--mono)" font-size="11" fill="var(--ok)" font-weight="700" text-anchor="middle">col 1</text>
+    <text x="264" y="76" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="middle">col 2 (-1)</text>
+    <!-- Row headers -->
+    <text x="64" y="114" font-family="var(--mono)" font-size="11" fill="var(--accent)" font-weight="700" text-anchor="end">r0</text>
+    <text x="64" y="164" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="end">r1</text>
+
+    <!-- Cells -->
+    <rect x="74" y="88" width="68" height="42" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="108" y="114" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--text-strong)" text-anchor="middle">10</text>
+
+    <rect x="152" y="88" width="68" height="42" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.8"/>
+    <text x="186" y="114" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--text-strong)" text-anchor="middle">20</text>
+
+    <rect x="230" y="88" width="68" height="42" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="264" y="114" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--text-strong)" text-anchor="middle">30</text>
+
+    <rect x="74" y="138" width="68" height="42" rx="6" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1.3"/>
+    <text x="108" y="164" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--text-strong)" text-anchor="middle">40</text>
+
+    <rect x="152" y="138" width="68" height="42" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.8"/>
+    <text x="186" y="164" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--text-strong)" text-anchor="middle">50</text>
+
+    <rect x="230" y="138" width="68" height="42" rx="6" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1.3"/>
+    <text x="264" y="164" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--text-strong)" text-anchor="middle">60</text>
+
+    <!-- Right: Slice legend -->
+    <rect x="350" y="14" width="316" height="197" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="368" y="40" font-family="var(--ui)" font-size="13.5" font-weight="700" fill="var(--text-strong)">Comma syntax: M[rows, cols]</text>
+
+    <rect x="368" y="54" width="280" height="42" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="380" y="72" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--accent)">M[0, :] → [10, 20, 30]</text>
+    <text x="380" y="88" font-family="var(--ui)" font-size="11" fill="var(--muted)">Row 0, all columns → 1D shape (3,)</text>
+
+    <rect x="368" y="104" width="280" height="42" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.2"/>
+    <text x="380" y="122" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--ok)">M[:, 1] → [20, 50]</text>
+    <text x="380" y="138" font-family="var(--ui)" font-size="11" fill="var(--muted)">All rows, column 1 → 1D shape (2,)</text>
+
+    <rect x="368" y="154" width="280" height="42" rx="6" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.2"/>
+    <text x="380" y="172" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--warn)">M[:, 1:] → [[20, 30], [50, 60]]</text>
+    <text x="380" y="188" font-family="var(--ui)" font-size="11" fill="var(--muted)">Slice on both axes keeps 2D shape (2, 2)</text>
+  </svg>
+  <div class="cap">Remember the shape rule for indexing: passing a single integer (like <code>0</code> or <code>1</code>) drops that axis (2D → 1D), whereas passing a slice (like <code>:</code> or <code>1:</code>) keeps that axis.</div>
+</div>
+
+<div class="check" id="check-2d-slicing">
+  <p class="q">On <code>M = np.array([[10, 20, 30], [40, 50, 60]])</code>, what do <code>M[:, -1]</code> and <code>M[1, :2]</code> return?</p>
+  <div class="opts">
+    <button><code>[40, 50, 60]</code> and <code>[10, 40]</code></button>
+    <button data-correct><code>[30, 60]</code> (shape <code>(2,)</code>) and <code>[40, 50]</code> (shape <code>(2,)</code>)</button>
+    <button><code>[[30], [60]]</code> (shape <code>(2, 1)</code>) and <code>[40, 50, 60]</code></button>
+  </div>
+  <div class="fb right"><p>Spot on! <code>M[:, -1]</code> takes every row of the last column (<code>[30, 60]</code>), and <code>M[1, :2]</code> takes row 1 columns <code>0</code> and <code>1</code> (half-open slice stops before index 2 → <code>[40, 50]</code>).</p></div>
+  <div class="fb wrong"><p>Read left-to-right across the comma: first slot is rows, second slot is columns. <code>M[:, -1]</code> fixes column <code>-1</code> across all rows; <code>M[1, :2]</code> fixes row <code>1</code> and slices columns <code>0</code> and <code>1</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s2"><span class="sec-num">2</span><span>Never guess <code>axis=0</code> vs. <code>axis=1</code> again</span></h2>
+
+<p>The #1 NumPy question beginners hesitate on is: "Does <code>sum(axis=0)</code> sum rows or columns?" Phrases like "sum over rows" sound ambiguous in English. Replace that phrase with one mechanical rule that works in 2D, 3D, and 4D:</p>
+
+<div class="keyidea"><b>The Collapse Rule:</b> <code>axis=k</code> tells NumPy which axis to <b>collapse</b> — index <code>k</code> disappears from <code>.shape</code>! On shape <code>(2, 3)</code>, <code>axis=0</code> collapses the <code>2</code> rows down into shape <code>(3,)</code> (one total per column); <code>axis=1</code> collapses the <code>3</code> columns across into shape <code>(2,)</code> (one total per row).</div>
+
+<p>And when you pass <b><code>keepdims=True</code></b>, NumPy replaces the collapsed axis with size <code>1</code> instead of deleting it — turning shape <code>(2,)</code> into <code>(2, 1)</code> so it aligns cleanly with the original <code>(2, 3)</code> matrix for division or subtraction.</p>
+
+<div class="figure">
+  <div id="viz-axis-explorer"></div>
+  <div class="cap">Click each reduction button on <code>M (2, 3)</code>. Watch which axis disappears from <code>.shape</code> — and notice how <code>keepdims=True</code> preserves the <code>(2, 1)</code> column shape for row-wise normalization.</div>
+</div>
+
+<div class="check" id="check-axis-shape">
+  <p class="q">A batch of <code>10</code> audio frames each has <code>4</code> frequency bands, stored in <code>X</code> of shape <code>(10, 4)</code>. You want the average energy of each frequency band across all 10 frames. Which call do you write, and what is the output shape?</p>
+  <div class="opts">
+    <button data-correct><code>X.mean(axis=0)</code> → shape <code>(4,)</code></button>
+    <button><code>X.mean(axis=1)</code> → shape <code>(4,)</code></button>
+    <button><code>X.mean(axis=0)</code> → shape <code>(10,)</code></button>
+  </div>
+  <div class="fb right"><p>Exact! You want to average across the 10 frames (axis 0), so axis 0 collapses and leaves <code>(4,)</code> — one mean per frequency band.</p></div>
+  <div class="fb wrong"><p>Apply the Collapse Rule to <code>(10, 4)</code>: deleting slot <code>0</code> (<code>axis=0</code>) leaves <code>(4,)</code> (one number per band); deleting slot <code>1</code> (<code>axis=1</code>) leaves <code>(10,)</code> (one number per frame).</p></div>
+</div>
+
+<div class="check" id="check-keepdims">
+  <p class="q">You have probability scores <code>P</code> of shape <code>(4, 3)</code> and want every row to sum to <code>1.0</code>. Compare <code>P / P.sum(axis=1)</code> against <code>P / P.sum(axis=1, keepdims=True)</code>. What happens?</p>
+  <div class="opts">
+    <button>Both succeed and divide each row by its own sum</button>
+    <button data-correct><code>P / P.sum(axis=1)</code> crashes because shapes <code>(4, 3)</code> and <code>(4,)</code> do not align on the right; <code>keepdims=True</code> gives <code>(4, 1)</code> and divides each row cleanly</button>
+    <button><code>keepdims=True</code> divides every cell by the single grand total of the whole matrix</button>
+  </div>
+  <div class="fb right"><p>Sharp catch! Right-aligning <code>(4, 3)</code> with <code>(4,)</code> compares <code>3</code> against <code>4</code> and fails. Adding <code>keepdims=True</code> produces <code>(4, 1)</code>, which broadcasts across all 3 columns of each row!</p></div>
+  <div class="fb wrong"><p>Check the shapes side-by-side: <code>P</code> is <code>(4, 3)</code>. Without <code>keepdims=True</code>, <code>P.sum(axis=1)</code> is <code>(4,)</code> (trailing <code>4 != 3</code>!). With <code>keepdims=True</code>, it is <code>(4, 1)</code> — one divisor per row.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s3"><span class="sec-num">3</span><span>Intuitive broadcasting — and the silent <code>(N, 1) - (N,)</code> trap</span></h2>
+
+<p>You already saw broadcasting sneak into the last check. In ML you constantly combine arrays of different shapes: adding a 1D <code>bias</code> vector of shape <code>(3,)</code> to every row of a <code>(2, 3)</code> batch matrix <code>X</code>, or subtracting column means <code>(3,)</code> to center every feature around zero.</p>
+
+<pre><code>M = np.array([[10, 20, 30],
+              [40, 50, 60]])      # shape (2, 3)
+bias = np.array([1, -2, 5])       # shape (3,)
+
+M + bias
+# array([[11, 18, 35],
+#        [41, 48, 65]])           # bias stretched across both rows!
+
+col_mean = M.mean(axis=0)         # array([25., 35., 45.]), shape (3,)
+centered = M - col_mean
+# array([[-15., -15., -15.],
+#        [ 15.,  15.,  15.]])</code></pre>
+
+<p>NumPy does <b>not</b> duplicate <code>bias</code> in RAM to do this — it virtually stretches any dimension of size <code>1</code> at zero memory cost using one 2-step rule:</p>
 <ol>
-  <li><b>Reading 2D arrays like a spreadsheet</b> — Creating arrays, inspecting <code>.shape</code> and <code>.ndim</code>, and grabbing rows (<code>M[0, :]</code>) vs. columns (<code>M[:, 1]</code>) vs. sub-blocks.</li>
-  <li><b>Never guess <code>axis=0</code> vs. <code>axis=1</code> again</b> — Visual rule for collapsing down columns (<code>axis=0</code>) vs. across rows (<code>axis=1</code> / <code>axis=-1</code>) with <code>sum</code>, <code>mean</code>, and <code>max</code>.</li>
-  <li><b>Intuitive broadcasting</b> — Adding a bias vector to every row (<code>X + bias</code>), centering every column (<code>X - col_mean</code>), and catching the classic silent <code>(N,) + (N, 1) → (N, N)</code> trap.</li>
-  <li><b>Boolean masks &amp; causal masks</b> — Filtering negatives to <code>0</code> (your first taste of ReLU!) and masking upper-triangle future cells to <code>-inf</code>.</li>
-  <li><b>Exercises</b> — Solve <code>numpy_habits.py</code> locally with <code>pytest</code>.</li>
+  <li><b>Align shapes on the right</b> (pad the shorter shape with leading <code>1</code>s).</li>
+  <li><b>Check each pair from right to left:</b> two dimensions are compatible if they are <b>equal</b> OR <b>one of them is <code>1</code></b>. The result takes the larger of the two.</li>
 </ol>
+
+<p>That rule is wonderful — until it triggers silently when you least expect it. Watch what happens when you add a 1D vector <code>a = np.array([1, 2, 3])</code> of shape <code>(3,)</code> to a column vector <code>b = np.array([[10], [20], [30]])</code> of shape <code>(3, 1)</code>:</p>
+
+<div class="figure">
+  <svg class="viz" viewBox="0 0 680 215" style="max-width:680px;margin:0 auto" role="img" aria-label="Broadcasting alignment comparing valid X (2, 3) plus bias (3,) equals (2, 3) against silent trap (3, 1) plus (3,) expanding to (3, 3)">
+    <!-- Left: Valid X + bias -->
+    <rect x="14" y="14" width="318" height="187" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="32" y="38" font-family="var(--ui)" font-size="13" font-weight="700" fill="var(--ok)">Intended: X + bias → (2, 3)</text>
+    <text x="32" y="66" font-family="var(--mono)" font-size="12.5" fill="var(--text-strong)">X    : ( 2 , 3 )</text>
+    <text x="32" y="88" font-family="var(--mono)" font-size="12.5" fill="var(--accent)">bias : ( 1 , 3 )  ← padded on left</text>
+    <line x1="32" y1="98" x2="296" y2="98" stroke="var(--border-strong)" stroke-width="1.2"/>
+    <text x="32" y="118" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--ok)">out  : ( 2 , 3 )  ✓</text>
+    <rect x="32" y="132" width="282" height="54" rx="7" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.2"/>
+    <text x="44" y="153" font-family="var(--ui)" font-size="11.5" fill="var(--text-strong)">Only bias stretches along axis 0.</text>
+    <text x="44" y="172" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">Every row receives [1, -2, 5].</text>
+
+    <!-- Right: Silent trap -->
+    <rect x="348" y="14" width="318" height="187" rx="10" fill="var(--surface)" stroke="var(--bad)" stroke-width="1.5"/>
+    <text x="366" y="38" font-family="var(--ui)" font-size="13" font-weight="700" fill="var(--bad)">Silent trap: (3, 1) + (3,) → (3, 3)!</text>
+    <text x="366" y="66" font-family="var(--mono)" font-size="12.5" fill="var(--text-strong)">col  : ( 3 , 1 )  ← stretches cols</text>
+    <text x="366" y="88" font-family="var(--mono)" font-size="12.5" fill="var(--warn)">vec  : ( 1 , 3 )  ← stretches rows</text>
+    <line x1="366" y1="98" x2="646" y2="98" stroke="var(--border-strong)" stroke-width="1.2"/>
+    <text x="366" y="118" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--bad)">out  : ( 3 , 3 )  ← 3× bigger!</text>
+    <rect x="366" y="132" width="282" height="54" rx="7" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="1.2"/>
+    <text x="378" y="153" font-family="var(--mono)" font-size="11.5" fill="var(--text-strong)">[[11,12,13], [21,22,23], [31,32,33]]</text>
+    <text x="378" y="172" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">Zero error raised — silently ruins loss!</text>
+  </svg>
+  <div class="cap">Right-aligned broadcasting never warns you when <code>(N, 1)</code> meets <code>(N,)</code>: both arrays stretch into an <code>(N, N)</code> grid. In a real training loop with batch size <code>64</code>, that turns <code>64</code> errors into <code>4,096</code> wrong pairwise differences!</div>
+</div>
+
+<div class="check" id="check-broadcast-trap">
+  <p class="q">Your model outputs predictions <code>preds</code> of shape <code>(64, 1)</code>, while your ground-truth labels <code>targets</code> have shape <code>(64,)</code>. You write <code>err = preds - targets</code> without reshaping. What happens?</p>
+  <div class="opts">
+    <button>NumPy raises <code>ValueError</code> immediately so you catch the bug</button>
+    <button><code>err</code> has shape <code>(64,)</code> containing the 64 paired residuals</button>
+    <button data-correct>NumPy silently broadcasts <code>(64, 1) - (1, 64)</code> into a <code>(64, 64)</code> matrix of 4,096 cross-differences, corrupting the loss</button>
+  </div>
+  <div class="fb right"><p>Classic real-world ML bug! Always assert <code>assert preds.shape == targets.shape</code> (or squeeze <code>preds.squeeze(-1)</code>) before subtracting predictions from targets.</p></div>
+  <div class="fb wrong"><p>Apply the right-alignment rule: <code>(64, 1)</code> and <code>(64,)</code> align as <code>(64, 1)</code> and <code>(1, 64)</code>. Because each slot has a <code>1</code> paired with <code>64</code>, NumPy legally outputs a <code>(64, 64)</code> grid with zero warning.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s4"><span class="sec-num">4</span>Boolean masks &amp; causal masks (ReLU and LLM future-blocking)</h2>
+
+<p>Two masking patterns appear in nearly every neural network forward pass:</p>
+
+<ol>
+  <li><b>Element-wise ReLU clamp:</b> Replace every negative number with <code>0.0</code> while keeping the exact same shape. In NumPy, write <code>np.maximum(logits, 0.0)</code> (or copy and assign <code>out[out &lt; 0] = 0.0</code>). On <code>[-2.5, 0.0, 1.4, -0.3, 3.2]</code>, that produces <code>[0.0, 0.0, 1.4, 0.0, 3.2]</code>.</li>
+  <li><b>Causal attention mask:</b> Remember <code>Q @ K.T</code> from <code>01.02</code>, which produces a square <code>(T, T)</code> table of token-to-token scores? Row <code>r</code> is the current token, and column <code>c</code> is the token it attends to. During training, a language model must predict the next word without peeking at future words — so every cell where <b><code>c &gt; r</code></b> (strictly above the main diagonal) gets overwritten with <b><code>-math.inf</code></b> (<code>-np.inf</code>). Once softmax runs in Stage 1/2, <code>exp(-inf) = 0.0</code>, blocking future leakage completely!</li>
+</ol>
+
+<pre><code>import numpy as np
+
+logits = np.array([-2.5, 0.0, 1.4, -0.3, 3.2])
+relu   = np.maximum(logits, 0.0)   # array([0., 0., 1.4, 0., 3.2])
+
+# 4x4 causal mask (True where col &gt; row)
+T = 4
+future = np.triu(np.ones((T, T), dtype=bool), k=1)
+scores = np.zeros((T, T))
+masked = np.where(future, -np.inf, scores)</code></pre>
+
+<div class="figure">
+  <div id="viz-causal-mask"></div>
+  <div class="cap">Click any token row (<b>0: "The"</b> through <b>3: "down"</b>) to inspect which past/present columns (<code>col &lt;= row</code>, green) stay visible and which future columns (<code>col &gt; row</code>, red) are masked to <code>-inf</code>.</div>
+</div>
+
+<div class="check" id="check-boolean-filter-vs-relu">
+  <p class="q">For <code>x = np.array([-2.0, 0.5, -1.0, 3.0])</code>, what is the difference between <code>x[x &gt; 0]</code> and <code>np.maximum(x, 0.0)</code>?</p>
+  <div class="opts">
+    <button>Both return <code>array([0., 0.5, 0., 3.])</code> with shape <code>(4,)</code></button>
+    <button data-correct><code>x[x &gt; 0]</code> drops negatives and shrinks shape to <code>(2,)</code> (<code>[0.5, 3.]</code>); <code>np.maximum(x, 0.0)</code> keeps shape <code>(4,)</code> (<code>[0., 0.5, 0., 3.]</code>)</button>
+    <button><code>x[x &gt; 0]</code> returns booleans <code>[False, True, False, True]</code></button>
+  </div>
+  <div class="fb right"><p>Exact! Indexing with a boolean array filters out elements (changing array length), whereas <code>np.maximum(x, 0.0)</code> or <code>np.where(x &gt; 0, x, 0.0)</code> preserves tensor shape — essential for neural layers.</p></div>
+  <div class="fb wrong"><p>Notice what <code>x[mask]</code> does: it extracts only the entries where <code>mask</code> is <code>True</code>, leaving 2 items. ReLU needs all 4 slots preserved with negatives replaced by <code>0.0</code>.</p></div>
+</div>
+
+<div class="check" id="check-causal-count">
+  <p class="q">In a <code>4 × 4</code> causal attention score matrix (16 cells total), how many cells have <code>col &gt; row</code> and get set to <code>-inf</code>?</p>
+  <div class="opts">
+    <button><code>4</code> cells (only the main diagonal)</button>
+    <button data-correct><code>6</code> cells (3 in row 0, 2 in row 1, 1 in row 2, 0 in row 3)</button>
+    <button><code>10</code> cells (every cell except the diagonal)</button>
+  </div>
+  <div class="fb right"><p>Right! Row 0 hides columns <code>1, 2, 3</code> (3 cells), row 1 hides <code>2, 3</code> (2 cells), row 2 hides <code>3</code> (1 cell), and row 3 sees all 4 tokens (0 hidden): <code>3 + 2 + 1 + 0 = 6</code>.</p></div>
+  <div class="fb wrong"><p>Check each row with <code>col &gt; row</code>: a token can always attend to itself (<code>col == row</code> is kept!). For <code>T = 4</code>, the strictly upper triangle holds <code>T*(T - 1)/2 = 4*3/2 = 6</code> cells.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s5"><span class="sec-num">5</span>NumPy views vs. copies: why slicing does NOT copy like Python lists</h2>
+
+<p>In Subject 00 (<code>00.03</code>), you learned that slicing a plain Python list (<code>b = a[:]</code>) creates a fresh copy. <b>NumPy flips that default for speed:</b> basic slicing (<code>M[0, :]</code>, <code>M[:, 1]</code>) returns a <b>view</b> pointing into the exact same underlying C memory buffer — zero bytes copied!</p>
+
+<pre><code>M = np.array([[10, 20, 30],
+              [40, 50, 60]])
+
+col = M[:, 1]          # VIEW of M — shares memory!
+col[0] = 999
+print(M[0, 1])         # 999  &lt;-- M was mutated!
+
+safe = M[:, 1].copy()  # Independent COPY
+safe[0] = -1
+print(M[0, 1])         # still 999</code></pre>
+
+<div class="callout warn">
+  <b>Rule of thumb:</b> Basic slices (<code>M[:, 1]</code>, <code>M[1:3]</code>) return <b>views</b> (fast, shared memory). Boolean or integer-list indexing (<code>M[M &gt; 0]</code>, <code>M[[0, 1]]</code>) returns a <b>copy</b>. Whenever a helper function must not mutate caller input, call <code>.copy()</code> explicitly.
+</div>
+
+<div class="check" id="check-numpy-view">
+  <p class="q">You run <code>M = np.array([[1, 2], [3, 4]])</code>, then <code>row = M[0, :]</code>, then <code>row[1] = 99</code>. What is <code>M[0, 1]</code> afterward?</p>
+  <div class="opts">
+    <button><code>2</code> — slicing always copies just like a Python list</button>
+    <button data-correct><code>99</code> — NumPy basic slicing returns a live view sharing <code>M</code>'s memory buffer</button>
+    <button>NumPy raises <code>ValueError: assignment destination is read-only</code></button>
+  </div>
+  <div class="fb right"><p>Spot on! That shared-buffer design is why slicing a 4 GB tensor in NumPy or PyTorch takes nanoseconds — and why you call <code>.copy()</code> (or <code>.clone()</code> in PyTorch) before editing a slice you want isolated.</p></div>
+  <div class="fb wrong"><p>Contrast Python lists with NumPy arrays: a Python list slice builds a new list of references, whereas a NumPy basic slice creates a lightweight header pointing straight into the original array's bytes, so editing <code>row[1]</code> writes directly into <code>M[0, 1]</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s6"><span class="sec-num">6</span>1-to-1 ML bridge, production gotchas, and when NOT to use NumPy</h2>
+
+<div class="callout warn">
+  <b>Where the Spreadsheet Grid analogy breaks:</b> Spreadsheets stop at 2D and copy values when you paste a column. Real ML tensors are 3D <code>(B, T, D)</code> or 4D <code>(B, H, T, D_head)</code>, slices are zero-copy live views, and every NumPy array locks all cells to one uniform <code>dtype</code> (like <code>float32</code> or <code>int64</code>).
+</div>
+
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Habit in <code>01.03</code></th><th><code>numpy_habits.py</code></th><th>NumPy</th><th>PyTorch Equivalent (Stage 1+)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Column slicing</td><td><code>get_column(grid, col)</code></td><td><code>M[:, col]</code></td><td><code>t[:, col]</code></td></tr>
+    <tr><td>Axis reductions</td><td><code>sum_axis(grid, axis)</code></td><td><code>M.sum(axis=1, keepdims=True)</code></td><td><code>t.sum(dim=1, keepdim=True)</code></td></tr>
+    <tr><td>Row broadcasting</td><td><code>add_row_bias(grid, bias)</code></td><td><code>X + bias</code></td><td><code>X + bias</code></td></tr>
+    <tr><td>ReLU mask</td><td><code>relu_mask(xs)</code></td><td><code>np.maximum(x, 0.0)</code></td><td><code>torch.relu(x)</code> / <code>torch.clamp(x, min=0)</code></td></tr>
+    <tr><td>Causal mask</td><td><code>causal_mask(scores)</code></td><td><code>np.where(triu, -np.inf, scores)</code></td><td><code>scores.masked_fill(triu, float("-inf"))</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3>Two sneaky NumPy gotchas in production</h3>
+<ol>
+  <li><b>Prefer <code>axis=-1</code> over hardcoding <code>axis=1</code>:</b> In ML, the feature or vocabulary dimension is almost always the <em>last</em> axis. Writing <code>x.sum(axis=-1, keepdims=True)</code> works identically on 2D <code>(T, D)</code> and 3D <code>(B, T, D)</code> tensors without rewriting your code when you add a batch dimension.</li>
+  <li><b>Silent integer truncation:</b> <code>a = np.array([1, 2, 3])</code> defaults to <code>dtype=int64</code>. Writing <code>a[0] = 0.9</code> silently truncates <code>0.9</code> to <code>0</code>! Always pass <code>dtype=np.float32</code> (or use decimal literals like <code>1.0</code>) for math arrays.</li>
+</ol>
+
+<h3>When NOT to use NumPy</h3>
+<ul>
+  <li><b>GPU execution &amp; automatic gradients:</b> NumPy runs strictly on the CPU and records zero gradient graphs. As soon as you need GPU acceleration (<code>01.04</code>) or backpropagation (Stage 1), switch to PyTorch <code>torch.Tensor</code> — almost every slicing, broadcasting, and masking habit you learned here transfers 1-to-1 (with <code>axis</code> renamed to <code>dim</code> and <code>keepdims</code> to <code>keepdim</code>).</li>
+  <li><b>Ragged / variable-length text lists:</b> Storing uneven-length token lists in a NumPy array forces <code>dtype=object</code> (plain Python pointers), losing C speed and broadcasting. Keep plain Python lists until you pad or pack sequences into a rectangular tensor.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="summary"><span class="sec-num">✓</span>What to remember</h2>
+<ol>
+  <li><b>Comma slicing reads <code>M[rows, cols]</code>:</b> an integer index drops that axis; a slice (<code>:</code> or <code>1:</code>) keeps it.</li>
+  <li><b><code>axis=k</code> is the axis that collapses:</b> on <code>(R, C)</code>, <code>axis=0</code> collapses down columns to <code>(C,)</code>; <code>axis=1</code> (or <code>axis=-1</code>) collapses across rows to <code>(R,)</code>; add <code>keepdims=True</code> to keep a size-1 slot for broadcasting.</li>
+  <li><b>Broadcasting aligns shapes on the right:</b> <code>(R, C) + (C,)</code> stretches cleanly across rows, while <code>(N, 1) - (N,)</code> silently explodes into <code>(N, N)</code> — assert equal shapes before computing losses.</li>
+  <li><b>Use shape-preserving masks for neural layers:</b> <code>np.maximum(x, 0.0)</code> for ReLU and <code>-inf</code> on <code>col &gt; row</code> for causal attention masking.</li>
+  <li><b>NumPy basic slices are zero-copy views:</b> call <code>.copy()</code> whenever you need an isolated copy, and watch for silent <code>int64</code> truncation.</li>
+</ol>
+
+<div class="review" id="review"></div>
+
+<!-- ============================================================ -->
+<h2 id="exercises"><span class="sec-num">✎</span>Exercises</h2>
+
+<div class="exercise">
+  <div class="tier core">Core · local CPU code (pytest)</div>
+  <h4>Implement <code>numpy_habits.py</code></h4>
+  <p>Open <a href="../../../../exercises/01-matrices-and-gpus/numpy_habits.py"><code>numpy_habits.py</code></a> and implement <code>get_column</code>, <code>sum_axis</code>, <code>add_row_bias</code>, <code>relu_mask</code>, and <code>causal_mask</code> in plain Python (handling negative column indices, empty/ragged guards, and zero input mutation). Answer the three <em>Say it out loud</em> prompts at the top of the file, then run:</p>
+  <pre class="plain"><code>python3 -m pytest -k numpy_habits</code></pre>
+</div>
 
 <nav class="chapter-nav">
   <a href="matrix-multiply-and-shapes.html"><small>← Previous</small>Matrix multiplication &amp; tensor shapes</a>
@@ -50,14 +363,141 @@
 
 </main>
 <script>
-document.querySelectorAll("[data-copy]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const txt = btn.getAttribute("data-copy");
-    const done = () => { const o = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = o), 1400); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done);
-    else { const ta = document.createElement("textarea"); ta.value = txt; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); done(); }
-  });
-});
+(function () {
+  /* ---- Widget 1: Interactive Axis Collapse Explorer (#viz-axis-explorer) ---- */
+  (function () {
+    const host = document.getElementById("viz-axis-explorer");
+    if (!host || !window.V) return;
+
+    const M = [[10, 20, 30], [40, 50, 60]];
+    const modes = [
+      { id: "sum0", label: "sum(axis=0)", axis: 0, keepdims: false, outShape: "(3,)", vals: [[50, 70, 90]], note: "Axis 0 (2 rows) collapses DOWN each column → 3 totals." },
+      { id: "sum1", label: "sum(axis=1)", axis: 1, keepdims: false, outShape: "(2,)", vals: [[60], [150]], note: "Axis 1 (3 cols) collapses ACROSS each row → 2 totals." },
+      { id: "mean0", label: "mean(axis=0)", axis: 0, keepdims: false, outShape: "(3,)", vals: [[25, 35, 45]], note: "Column means [25.0, 35.0, 45.0] — ready for M - col_mean centering!" },
+      { id: "max1", label: "max(axis=1)", axis: 1, keepdims: false, outShape: "(2,)", vals: [[30], [60]], note: "Row maximums [30, 60] — the exact step used before numerically stable softmax." },
+      { id: "kd1", label: "sum(axis=1, keepdims=True)", axis: 1, keepdims: true, outShape: "(2, 1)", vals: [[60], [150]], note: "Keeps a size-1 column axis so M / M.sum(axis=1, keepdims=True) broadcasts cleanly!" }
+    ];
+    let cur = 0;
+
+    const wrap = V.el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const btnRow = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
+    const btns = [];
+    const stage = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:center" });
+    const caption = V.el("div", { style: "padding:8px 12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:0.86rem" });
+    wrap.append(btnRow, stage, caption);
+    host.append(wrap);
+
+    function paint() {
+      const m = modes[cur];
+      btns.forEach((b, i) => { b.className = i === cur ? "btn primary" : "btn"; });
+
+      const inBox = V.el("div", { style: "display:flex;flex-direction:column;gap:4px;align-items:center" },
+        V.el("div", { class: "small muted" }, "Input M · shape (2, 3)"));
+      const inGrid = V.el("div", { style: "display:grid;grid-template-columns:repeat(3,48px);gap:4px" });
+      M.forEach((row) => row.forEach((val) => {
+        const bg = m.axis === 0 ? "var(--accent-soft)" : "var(--warn-soft)";
+        const bd = m.axis === 0 ? "var(--accent)" : "var(--warn)";
+        inGrid.append(V.el("div", {
+          style: `height:34px;display:flex;align-items:center;justify-content:center;border-radius:6px;font:700 0.86rem var(--mono);border:1.4px solid ${bd};background:${bg};color:var(--text-strong)`
+        }, String(val)));
+      }));
+      inBox.append(inGrid);
+
+      const arrow = V.el("div", { style: "font:700 0.9rem var(--mono);color:var(--muted);text-align:center" },
+        m.axis === 0 ? "↓ collapse axis 0 →" : "→ collapse axis 1 →");
+
+      const cols = m.vals[0].length;
+      const outBox = V.el("div", { style: "display:flex;flex-direction:column;gap:4px;align-items:center" },
+        V.el("div", { class: "small muted" }, `Output · shape ${m.outShape}`));
+      const outGrid = V.el("div", { style: `display:grid;grid-template-columns:repeat(${cols},56px);gap:4px` });
+      m.vals.forEach((row) => row.forEach((val) => {
+        outGrid.append(V.el("div", {
+          style: "height:34px;display:flex;align-items:center;justify-content:center;border-radius:6px;font:700 0.88rem var(--mono);border:1.6px solid var(--ok);background:var(--ok);color:var(--on-accent)"
+        }, String(val)));
+      }));
+      outBox.append(outGrid);
+
+      stage.replaceChildren(inBox, arrow, outBox);
+      caption.innerHTML = `<code>M.${m.label}</code> → shape <b><code>${m.outShape}</code></b>. ${m.note}`;
+    }
+
+    modes.forEach((m, i) => {
+      const b = V.el("button", { type: "button", class: "btn" }, m.label);
+      b.addEventListener("click", () => { cur = i; paint(); });
+      btns.push(b);
+      btnRow.append(b);
+    });
+    paint();
+  })();
+
+  /* ---- Widget 2: Interactive 4x4 Causal Attention Mask (#viz-causal-mask) ---- */
+  (function () {
+    const host = document.getElementById("viz-causal-mask");
+    if (!host || !window.V) return;
+
+    const tokens = ["The", "cat", "sat", "down"];
+    const rawScores = [
+      [1.2, 0.8, 0.4, 0.9],
+      [0.6, 1.5, 0.7, 0.3],
+      [0.2, 1.1, 1.4, 0.8],
+      [0.5, 0.4, 1.3, 1.6]
+    ];
+    let activeRow = 1;
+
+    const wrap = V.el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const btnRow = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
+    const btns = [];
+    const gridWrap = V.el("div", { style: "overflow-x:auto" });
+    const status = V.el("div", { style: "padding:8px 12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:0.86rem" });
+    wrap.append(btnRow, gridWrap, status);
+    host.append(wrap);
+
+    function paint() {
+      btns.forEach((b, i) => { b.className = i === activeRow ? "btn primary" : "btn"; });
+
+      const tbl = V.el("div", { style: "display:grid;grid-template-columns:64px repeat(4, minmax(56px, 1fr));gap:5px;max-width:440px;margin:0 auto" });
+      tbl.append(V.el("div", { class: "small muted", style: "text-align:right;padding-right:6px;align-self:center" }, "r \\ c"));
+      tokens.forEach((t, c) => {
+        tbl.append(V.el("div", { class: "small muted", style: "text-align:center;font-weight:700" }, `${c}:${t}`));
+      });
+
+      tokens.forEach((t, r) => {
+        const isCur = r === activeRow;
+        tbl.append(V.el("div", {
+          class: "small",
+          style: `text-align:right;padding-right:6px;align-self:center;font-weight:${isCur ? 700 : 500};color:${isCur ? "var(--accent)" : "var(--muted)"}`
+        }, `${r}:${t}`));
+
+        tokens.forEach((_, c) => {
+          const masked = c > r;
+          let bg = masked ? "var(--bad-soft)" : "var(--ok-soft)";
+          let bd = masked ? "var(--bad)" : "var(--ok)";
+          let fg = masked ? "var(--bad)" : "var(--ok)";
+          if (isCur && !masked) { bg = "var(--ok)"; fg = "var(--on-accent)"; }
+          if (isCur && masked) { bg = "var(--bad)"; fg = "var(--on-accent)"; }
+          const op = isCur ? "1" : "0.55";
+          tbl.append(V.el("div", {
+            style: `height:34px;display:flex;align-items:center;justify-content:center;border-radius:6px;font:700 0.82rem var(--mono);border:1.4px solid ${bd};background:${bg};color:${fg};opacity:${op}`
+          }, masked ? "-inf" : rawScores[r][c].toFixed(1)));
+        });
+      });
+
+      gridWrap.replaceChildren(tbl);
+      const visible = tokens.slice(0, activeRow + 1).map((x) => `<code>"${x}"</code>`).join(", ");
+      const hidden = tokens.slice(activeRow + 1).map((x) => `<code>"${x}"</code>`).join(", ");
+      status.innerHTML = `<b>Row ${activeRow} (<code>"${tokens[activeRow]}"</code>):</b> can attend to ${visible} (<code>col &lt;= ${activeRow}</code>). ` +
+        (hidden ? `Blocked from future tokens ${hidden} (<code>-inf</code>).` : `Last token — sees the entire sequence (0 cells masked).`);
+    }
+
+    tokens.forEach((t, i) => {
+      const b = V.el("button", { type: "button", class: "btn" }, `Row ${i}: "${t}"`);
+      b.addEventListener("click", () => { activeRow = i; paint(); });
+      btns.push(b);
+      btnRow.append(b);
+    });
+    paint();
+  })();
+})();
 </script>
 </body>
 </html>

@@ -836,19 +836,19 @@ window.CURRICULUM = {
      "file": "everyday-numpy-for-ml.html",
      "topic": "01.03",
      "title": "Everyday NumPy: slicing, axis, broadcasting & masks",
-     "status": "outline"
+     "status": "complete"
     },
     {
      "file": "matrix-multiply-and-shapes.html",
      "topic": "01.02",
      "title": "Matrix multiplication & tensor shapes",
-     "status": "outline"
+     "status": "complete"
     },
     {
      "file": "vectors-and-dot-products.html",
      "topic": "01.01",
      "title": "Vectors, distance & dot products (Python → NumPy)",
-     "status": "outline"
+     "status": "complete"
     },
     {
      "file": "what-is-a-gpu.html",
@@ -1660,5 +1660,5 @@ window.CURRICULUM = {
    "exercises": []
   }
  ],
- "generated": "2026-11-26 15:56"
+ "generated": "2026-11-28 23:21"
 };
