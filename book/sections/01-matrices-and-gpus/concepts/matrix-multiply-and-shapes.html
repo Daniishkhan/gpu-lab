@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="topic" content="01.02">
-  <meta name="status" content="outline">
   <title>Matrix multiplication &amp; tensor shapes</title>
   <script>try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem("gpu-lab:theme")) || "dark"; } catch (e) {}</script>
   <link rel="stylesheet" href="../../../assets/style.css">
@@ -19,29 +18,338 @@
 <header class="chapter-head">
   <div class="eyebrow">Phase 0B · Subject 01 · Vectors, Matrices, NumPy &amp; GPU Hardware</div>
   <h1>Matrix multiplication &amp; tensor shapes</h1>
-  <div class="meta"><span><span class="kind k-outline">Outline</span> ready for zero-abstraction teach or full chapter</span><span><span class="badge P0">P0</span></span></div>
+  <div class="meta">
+    <span><span class="badge P0">P0</span> Core tensor shape intuition</span>
+    <span>about 18 minutes</span>
+    <span>7 quick checks · 1 CPU exercise</span>
+  </div>
 </header>
 
-<p>Why every neural layer is a matrix multiply (<code>@</code>), transposes, hand-tracing <code>(2, 3) @ (3, 2)</code>, and batched 3D tensors <code>(B, T, D)</code> without guessing shapes.</p>
+<p>Open any neural network — from a 2-layer MLP to Gemma 4 — and over 95% of its math is one single operation: <b>matrix multiplication</b> (<code>@</code>). Once you hand-trace a tiny <code>(2, 3) @ (3, 2)</code> grid cell by cell and see how 3D batch shapes <code>(B, T, D_in) @ (D_in, D_out)</code> line up, shape mismatch errors stop feeling cryptic and you can predict every layer's output shape in your head.</p>
 
-<div class="outline-banner">
-  <div>
-    <b>Zero-abstraction blueprint ready.</b> Study this interactively with Gemini (starting from small toy numbers and physical intuition), or expand it into a full visual chapter.
-  </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button class="btn primary" type="button" data-copy="teach me matrix multiplication & tensor shapes from first principles with a small toy example">Copy teach prompt</button>
-    <button class="btn" type="button" data-copy="write the full visual chapter for 01.02 (Matrix multiplication & tensor shapes) following write-chapter, visuals-and-layout, and review-chapter">Copy write-chapter prompt</button>
-  </div>
+<div class="learn-list">
+  <h4>By the end you'll be able to</h4>
+  <ol>
+    <li>Read any 2D matrix multiply <code>(M, K) @ (K, N) → (M, N)</code> as a grid of independent dot products and trace every output cell by hand.</li>
+    <li>Explain why <b>transpose</b> (<code>A.T</code>) swaps rows and columns — and why matrix multiplication order matters (<code>A @ B != B @ A</code>).</li>
+    <li>Predict shapes and FLOP counts for batched 3D LLM projections <code>(B, T, D_in) @ (D_in, D_out) + bias</code>.</li>
+    <li>Avoid the classic NumPy/PyTorch traps: confusing element-wise <code>*</code> with <code>@</code>, forgetting PyTorch's transposed <code>(D_out, D_in)</code> weights, and multiplying by sparse one-hot matrices.</li>
+  </ol>
 </div>
 
-<h2 id="s1"><span class="sec-num">1</span>Planned no-abstraction arc</h2>
+<p class="muted small">How to read this: work top to bottom and answer every quick check before moving on. Builds on <a href="../../00-python-for-ml/concepts/math-in-plain-python.html">Doing math in plain Python: formulas, stats &amp; 2D grids</a> and <a href="vectors-and-dot-products.html">Vectors, distance &amp; dot products (Python → NumPy)</a>.</p>
+
+<!-- ============================================================ -->
+<h2 id="s1"><span class="sec-num">1</span>Why is every neural layer a grid of dot products?</h2>
+
+<div class="story">
+  <p>In <code>01.01</code> you scored one vector against one rule with a dot product <code>u · v</code>. Now scale up to a café kitchen placing <b>2 orders</b> for 3 ingredients <code>[espresso, milk, syrup]</code> — Order 0 wants <code>[1, 2, 3]</code> units and Order 1 wants <code>[4, 5, 6]</code> units — while comparing <b>2 suppliers</b> whose per-unit prices sit in two columns: Supplier 0 charges <code>[7, 9, 11]</code> and Supplier 1 charges <code>[8, 10, 12]</code>.</p>
+  <p>You need <code>2 × 2 = 4</code> total costs: every order row dotted with every supplier column. For 2 orders and 2 suppliers, four manual dot calls work fine. For a single Gemma 4 prompt of <code>4,096</code> tokens projected to <code>4,096</code> features, that is <b>16.7 million</b> dot products in one layer. Packing input vectors into rows of matrix <code>A</code> and weight columns into matrix <code>B</code> lets one operation — <b><code>A @ B</code></b> — compute the entire grid at once.</p>
+</div>
+
+<p>Carry this <b>Kitchen Cost Grid</b> anchor through the whole chapter: every row of the left matrix <code>A</code> is one <em>item</em> (an order, a token, an audio frame) described by <code>K</code> features, and every column of the right matrix <code>B</code> is one <em>scoring rule</em> (a supplier price list, a neuron's weights) over those exact same <code>K</code> features.</p>
+
+<p>That gives you the one shape rule you will use every day in ML — the <b>Domino Rule</b>: the two inner dimensions must match (<code>K == K</code>) and disappear when the dot product sums over them; the two outer dimensions survive as the output shape <code>(M, N)</code>.</p>
+
+<div class="figure">
+  <svg class="viz" viewBox="0 0 680 210" style="max-width:680px;margin:0 auto" role="img" aria-label="Domino shape rule showing (M, K) times (K, N) equals (M, N) with matching inner dimension K and a rejected (2, 3) times (2, 3) mismatch">
+    <!-- Valid top box -->
+    <rect x="14" y="14" width="652" height="106" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="32" y="38" font-family="var(--ui)" font-size="13" font-weight="700" fill="var(--ok)">VALID: inner dimensions match like dominoes</text>
+
+    <!-- (M, K) -->
+    <rect x="36" y="52" width="124" height="50" rx="8" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.4"/>
+    <text x="68" y="83" font-family="var(--mono)" font-size="18" font-weight="700" fill="var(--accent)" text-anchor="middle">M</text>
+    <text x="98" y="83" font-family="var(--mono)" font-size="16" fill="var(--muted)" text-anchor="middle">,</text>
+    <rect x="112" y="60" width="38" height="34" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.5"/>
+    <text x="131" y="83" font-family="var(--mono)" font-size="18" font-weight="700" fill="var(--ok)" text-anchor="middle">K</text>
+
+    <text x="184" y="84" font-family="var(--mono)" font-size="20" font-weight="700" fill="var(--text-strong)" text-anchor="middle">@</text>
+
+    <!-- (K, N) -->
+    <rect x="208" y="52" width="124" height="50" rx="8" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.4"/>
+    <rect x="218" y="60" width="38" height="34" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.5"/>
+    <text x="237" y="83" font-family="var(--mono)" font-size="18" font-weight="700" fill="var(--ok)" text-anchor="middle">K</text>
+    <text x="268" y="83" font-family="var(--mono)" font-size="16" fill="var(--muted)" text-anchor="middle">,</text>
+    <text x="298" y="83" font-family="var(--mono)" font-size="18" font-weight="700" fill="var(--accent)" text-anchor="middle">N</text>
+
+    <text x="360" y="84" font-family="var(--mono)" font-size="20" font-weight="700" fill="var(--muted)" text-anchor="middle">→</text>
+
+    <!-- (M, N) -->
+    <rect x="388" y="52" width="124" height="50" rx="8" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.6"/>
+    <text x="450" y="83" font-family="var(--mono)" font-size="18" font-weight="700" fill="var(--accent)" text-anchor="middle">(M, N)</text>
+
+    <text x="530" y="72" font-family="var(--ui)" font-size="12" fill="var(--text)">Example:</text>
+    <text x="530" y="92" font-family="var(--mono)" font-size="12.5" font-weight="700" fill="var(--text-strong)">(2, 3) @ (3, 2) → (2, 2)</text>
+
+    <!-- Invalid bottom box -->
+    <rect x="14" y="132" width="652" height="64" rx="10" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="1.4"/>
+    <text x="32" y="158" font-family="var(--ui)" font-size="13" font-weight="700" fill="var(--bad)">INVALID: (2, 3) @ (2, 3) crashes with ValueError</text>
+    <text x="32" y="180" font-family="var(--ui)" font-size="12" fill="var(--text)">Each row of A has 3 numbers, while each column of B only has 2 — you cannot dot a 3-vector with a 2-vector!</text>
+  </svg>
+  <div class="cap">The Domino Rule: inner dimensions (<code>K</code> and <code>K</code>) must match and collapse during the dot product; outer dimensions (<code>M</code> and <code>N</code>) form the output shape.</div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s2"><span class="sec-num">2</span><span>Hand-tracing <code>(2, 3) @ (3, 2)</code> cell by cell</span></h2>
+
+<p>Never treat <code>@</code> as a black box — trace all four cells of our Kitchen Cost Grid once by hand. Let <code>A</code> be our 2 orders of 3 ingredients (shape <code>(2, 3)</code>) and <code>B</code> be our 2 supplier price columns (shape <code>(3, 2)</code>):</p>
+
+<pre><code>A = [[1, 2, 3],     # Order 0 (row 0)
+     [4, 5, 6]]     # Order 1 (row 1)        shape: (2, 3)
+
+B = [[ 7,  8],      # espresso price
+     [ 9, 10],      # milk price
+     [11, 12]]      # syrup price            shape: (3, 2)</code></pre>
+
+<p>To fill output cell <code>C[i][j]</code>, take <b>row <code>i</code></b> of <code>A</code> and <b>column <code>j</code></b> of <code>B</code>, multiply matching slots, and sum:</p>
+<ul>
+  <li><code>C[0][0] = 1·7 + 2·9 + 3·11 = 7 + 18 + 33 = <b>58</b></code></li>
+  <li><code>C[0][1] = 1·8 + 2·10 + 3·12 = 8 + 20 + 36 = <b>64</b></code></li>
+  <li><code>C[1][0] = 4·7 + 5·9 + 6·11 = 28 + 45 + 66 = <b>139</b></code></li>
+  <li><code>C[1][1] = 4·8 + 5·10 + 6·12 = 32 + 50 + 72 = <b>154</b></code></li>
+</ul>
+
+<div class="figure">
+  <div id="viz-matmul-step"></div>
+  <div class="cap">Press <b>Next</b> (or <b>Play</b>) to step through all 4 cells of <code>A @ B</code>. Watch how row <code>i</code> of <code>A</code> pairs with column <code>j</code> of <code>B</code> to produce cell <code>C[i][j]</code> — and notice that none of the 4 cells depends on any other cell.</div>
+</div>
+
+<div class="check" id="check-domino-shape">
+  <p class="q">Matrix <code>X</code> has shape <code>(5, 3)</code> and matrix <code>W</code> has shape <code>(3, 8)</code>. What is the shape of <code>X @ W</code>, and what happens if <code>W</code> instead has shape <code>(4, 8)</code>?</p>
+  <div class="opts">
+    <button><code>(3, 3)</code>; and <code>(4, 8)</code> produces <code>(5, 8)</code></button>
+    <button data-correct><code>(5, 8)</code>; and <code>(4, 8)</code> raises a shape mismatch <code>ValueError</code> because inner dimensions <code>3 != 4</code></button>
+    <button><code>(8, 5)</code>; and <code>(4, 8)</code> drops the extra row</button>
+  </div>
+  <div class="fb right"><p>Exact! Inner <code>3 == 3</code> collapses during each 3-element dot product, leaving outer <code>(5, 8)</code>. When inner dimensions are <code>3</code> and <code>4</code>, the dot product cannot pair every coordinate.</p></div>
+  <div class="fb wrong"><p>Apply the Domino Rule: write <code>(5, 3) @ (3, 8)</code> side by side. The touching inner numbers must match (<code>3 == 3</code>) and disappear; the outer numbers (<code>5</code> and <code>8</code>) become the output shape.</p></div>
+</div>
+
+<div class="check" id="check-hand-trace-cell">
+  <p class="q">Using <code>P = [[2, 0, 1], [1, 3, 2]]</code> and <code>Q = [[4, 1], [0, 2], [5, 3]]</code>, what is the value of output cell <code>(P @ Q)[1][0]</code>?</p>
+  <div class="opts">
+    <button><code>13</code></button>
+    <button data-correct><code>14</code></button>
+    <button><code>11</code></button>
+  </div>
+  <div class="fb right"><p>Right! Row 1 of <code>P</code> is <code>[1, 3, 2]</code> and Column 0 of <code>Q</code> is <code>[4, 0, 5]</code>: <code>1·4 + 3·0 + 2·5 = 4 + 0 + 10 = 14</code>.</p></div>
+  <div class="fb wrong"><p>Index <code>[1][0]</code> always means <b>row 1 of the left matrix</b> dotted with <b>column 0 of the right matrix</b>: <code>[1, 3, 2] · [4, 0, 5] = 4 + 0 + 10 = 14</code>. (<code>13</code> is row 0 dotted with column 0.)</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s3"><span class="sec-num">3</span><span>Why does order matter (<code>A @ B != B @ A</code>) — and what does transpose do?</span></h2>
+
+<p>With ordinary numbers, <code>3 * 5 == 5 * 3</code>. With matrices, swapping the order breaks that habit completely. Take the exact same <code>A</code> (shape <code>(2, 3)</code>) and <code>B</code> (shape <code>(3, 2)</code>) from Section 2:</p>
+
+<ul>
+  <li><code>A @ B</code> is <code>(2, 3) @ (3, 2)</code> → a <b><code>(2, 2)</code></b> matrix: <code>[[58, 64], [139, 154]]</code>.</li>
+  <li><code>B @ A</code> is <code>(3, 2) @ (2, 3)</code> → a <b><code>(3, 3)</code></b> matrix: <code>[[39, 54, 69], [49, 68, 87], [59, 82, 105]]</code>!</li>
+</ul>
+
+<p>Not only are the numbers different — the output isn't even the same shape! Even when both matrices are square (<code>(2, 2) @ (2, 2)</code>), <code>A @ B</code> and <code>B @ A</code> usually produce different results because swapping changes which matrix supplies rows and which supplies columns.</p>
+
+<p>Now suppose you have two tables of embeddings — say <code>Q</code> of shape <code>(4, 64)</code> (4 query tokens, 64 features each) and <code>K</code> of shape <code>(4, 64)</code> (4 key tokens, 64 features each). You want the dot product of every query token with every key token. Try <code>Q @ K</code>: <code>(4, 64) @ (4, 64)</code> crashes immediately because <code>64 != 4</code>!</p>
+
+<p>The fix is the <b>transpose</b> (<code>K.T</code>): flip rows into columns so shape <code>(R, C)</code> becomes <code>(C, R)</code>. Transposing <code>K</code> from <code>(4, 64)</code> to <code>(64, 4)</code> lines up the 64-element feature dimension cleanly: <code>Q @ K.T</code> is <code>(4, 64) @ (64, 4) → (4, 4)</code> — every token dotted with every token!</p>
+
+<div class="figure">
+  <svg class="viz" viewBox="0 0 680 205" style="max-width:680px;margin:0 auto" role="img" aria-label="Diagram showing matrix transpose flipping (2, 3) into (3, 2) and Q (4, 64) times K transpose (64, 4) producing a (4, 4) pairwise score table">
+    <!-- Left panel: Transpose -->
+    <rect x="14" y="14" width="318" height="177" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="32" y="38" font-family="var(--ui)" font-size="13" font-weight="700" fill="var(--text-strong)">Transpose: A.T swaps (R, C) → (C, R)</text>
+
+    <!-- A (2x3) -->
+    <text x="78" y="64" font-family="var(--mono)" font-size="11.5" fill="var(--muted)" text-anchor="middle">A (2, 3)</text>
+    <rect x="34" y="72" width="88" height="30" rx="5" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="78" y="92" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--accent)" text-anchor="middle">1   2   3</text>
+    <rect x="34" y="106" width="88" height="30" rx="5" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.2"/>
+    <text x="78" y="126" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--ok)" text-anchor="middle">4   5   6</text>
+
+    <text x="152" y="110" font-family="var(--mono)" font-size="16" font-weight="700" fill="var(--muted)" text-anchor="middle">.T →</text>
+
+    <!-- A.T (3x2) -->
+    <text x="234" y="64" font-family="var(--mono)" font-size="11.5" fill="var(--muted)" text-anchor="middle">A.T (3, 2)</text>
+    <rect x="192" y="72" width="40" height="96" rx="5" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+    <rect x="236" y="72" width="40" height="96" rx="5" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.2"/>
+    <text x="212" y="96" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--accent)" text-anchor="middle">1</text>
+    <text x="212" y="124" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--accent)" text-anchor="middle">2</text>
+    <text x="212" y="152" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--accent)" text-anchor="middle">3</text>
+    <text x="256" y="96" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--ok)" text-anchor="middle">4</text>
+    <text x="256" y="124" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--ok)" text-anchor="middle">5</text>
+    <text x="256" y="152" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--ok)" text-anchor="middle">6</text>
+
+    <!-- Right panel: Q @ K.T -->
+    <rect x="348" y="14" width="318" height="177" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="366" y="38" font-family="var(--ui)" font-size="13" font-weight="700" fill="var(--text-strong)">Why Transformers write Q @ K.T</text>
+    <text x="366" y="64" font-family="var(--mono)" font-size="12" fill="var(--bad)">Q @ K   : (4, 64) @ (4, 64)  ✗ mismatch</text>
+    <text x="366" y="88" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--ok)">Q @ K.T : (4, 64) @ (64, 4)  → (4, 4) ✓</text>
+    <rect x="366" y="106" width="282" height="68" rx="8" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1.2"/>
+    <text x="380" y="128" font-family="var(--ui)" font-size="12" fill="var(--text-strong)">Cell [i, j] = Q[i] · K[j]</text>
+    <text x="380" y="148" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">Every query token scored against</text>
+    <text x="380" y="164" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">every key token in one matmul.</text>
+  </svg>
+  <div class="cap">Transposing turns row 0 (<code>[1, 2, 3]</code>) into column 0. That exact flip lets <code>Q @ K.T</code> compare every token against every other token in Stage 2 attention.</div>
+</div>
+
+<div class="check" id="check-non-commutative">
+  <p class="q">Matrix <code>M</code> has shape <code>(4, 2)</code> and matrix <code>N</code> has shape <code>(2, 7)</code>. Which product is valid, and what is its shape?</p>
+  <div class="opts">
+    <button>Both <code>M @ N</code> and <code>N @ M</code> are valid and have shape <code>(4, 7)</code></button>
+    <button data-correct>Only <code>M @ N</code> is valid (shape <code>(4, 7)</code>); <code>N @ M</code> crashes because <code>7 != 4</code></button>
+    <button>Only <code>N @ M</code> is valid (shape <code>(2, 2)</code>)</button>
+  </div>
+  <div class="fb right"><p>Right! <code>(4, 2) @ (2, 7)</code> matches on inner <code>2</code> → <code>(4, 7)</code>. Reversing to <code>(2, 7) @ (4, 2)</code> pits inner <code>7</code> against <code>4</code> and fails.</p></div>
+  <div class="fb wrong"><p>Check the touching inner numbers in both orders: <code>M @ N</code> has touching <code>2</code> and <code>2</code> (valid → <code>(4, 7)</code>), whereas <code>N @ M</code> has touching <code>7</code> and <code>4</code> (incompatible).</p></div>
+</div>
+
+<div class="check" id="check-q-kt">
+  <p class="q">In self-attention, <code>Q</code> has shape <code>(6, 64)</code> (6 tokens, 64 dims) and <code>K</code> has shape <code>(6, 64)</code>. What is the shape of <code>Q @ K.T</code>?</p>
+  <div class="opts">
+    <button><code>(64, 64)</code></button>
+    <button><code>(6, 64)</code></button>
+    <button data-correct><code>(6, 6)</code> — one dot-product score for every (query token, key token) pair</button>
+  </div>
+  <div class="fb right"><p>Exact! <code>K.T</code> flips <code>(6, 64)</code> to <code>(64, 6)</code>, so <code>(6, 64) @ (64, 6) → (6, 6)</code>.</p></div>
+  <div class="fb wrong"><p>First transpose <code>K</code>: <code>(6, 64).T = (64, 6)</code>. Now apply the Domino Rule to <code>(6, 64) @ (64, 6)</code>: inner <code>64</code> collapses, leaving outer <code>(6, 6)</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s4"><span class="sec-num">4</span><span>Batched 3D LLM tensors: <code>(B, T, D_in) @ (D_in, D_out) + bias</code></span></h2>
+
+<p>Real LLMs rarely process one token at a time during training or prompt prefill — and they rarely process one user prompt at a time in production. Instead, they stack <code>B</code> prompts (the <b>batch size</b>), each containing <code>T</code> tokens (the <b>sequence length</b>), where every token is a vector of <code>D_in</code> numbers. That 3D stack has shape <b><code>(B, T, D_in)</code></b>.</p>
+
+<p>Now pass that 3D tensor through a linear layer with weight matrix <code>W</code> of shape <code>(D_in, D_out)</code> and bias vector <code>bias</code> of length <code>D_out</code>:</p>
+
+<div class="keyidea"><b>Batched linear layer rule:</b> every leading dimension (<code>B</code>, <code>T</code>) rides along untouched. Every token vector <code>x[b][t]</code> of length <code>D_in</code> is independently multiplied by <code>W</code> and shifted by <code>bias</code>, transforming <b><code>(B, T, D_in) → (B, T, D_out)</code></b>.</div>
+
+<p>Trace a tiny 3D batch with <code>B = 2</code> prompts, <code>T = 2</code> tokens per prompt, <code>D_in = 3</code>, and <code>D_out = 2</code>:</p>
+
+<pre><code>x = [
+    [[1, 0, 2], [0, 1, 1]],   # batch 0: 2 tokens, each length 3
+    [[2, 1, 0], [1, 1, 1]],   # batch 1: 2 tokens, each length 3
+]                              # shape: (2, 2, 3)
+
+W    = [[1, 2], [0, 1], [3, -1]]   # shape: (3, 2)
+bias = [0.5, -0.5]                 # shape: (2,)
+
+# Token x[0][0] = [1, 0, 2]:
+#   col 0: 1*1 + 0*0 + 2*3 + 0.5  = 7.5
+#   col 1: 1*2 + 0*1 + 2*(-1) - 0.5 = -0.5
+# Full output shape (2, 2, 2):
+# [[[7.5, -0.5], [3.5, -0.5]], [[2.5, 4.5], [4.5, 1.5]]]</code></pre>
+
+<div class="figure">
+  <div id="viz-shape-checker"></div>
+  <div class="cap">Try the presets or drag <b>B</b>, <b>T</b>, <b>D_in</b>, and <b>D_out</b>. Watch how the output shape always equals <code>(B, T, D_out)</code> and how total math operations equal <code>2 × B × T × D_in × D_out</code> (one multiply + one add per inner step — the exact FLOP formula you will use in <code>01.04</code>!).</div>
+</div>
+
+<div class="check" id="check-batched-3d-shape">
+  <p class="q">A Gemma-style layer receives batch tensor <code>x</code> of shape <code>(8, 128, 256)</code>, weight matrix <code>W</code> of shape <code>(256, 512)</code>, and <code>bias</code> of shape <code>(512,)</code>. What is the output shape of <code>x @ W + bias</code>?</p>
+  <div class="opts">
+    <button><code>(8, 256, 512)</code></button>
+    <button data-correct><code>(8, 128, 512)</code></button>
+    <button><code>(128, 512)</code> — batch dimension <code>8</code> collapses</button>
+  </div>
+  <div class="fb right"><p>Spot on! Leading dimensions <code>(8, 128)</code> stay intact; only the last feature dimension changes from <code>256</code> to <code>512</code>.</p></div>
+  <div class="fb wrong"><p>Picture <code>(8, 128, 256)</code> as <code>8</code> separate <code>(128, 256)</code> prompt tables. Each table multiplies <code>(128, 256) @ (256, 512) → (128, 512)</code>, so stacking all <code>8</code> outputs back together gives <code>(8, 128, 512)</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s5"><span class="sec-num">5</span><span>Plain Python loops vs. NumPy <code>@</code> — and the <code>*</code> vs. <code>@</code> trap</span></h2>
+
+<p>In plain Python, a 2D matrix multiply is three short loops: pick row <code>i</code>, pick column <code>j</code>, and dot-product across <code>k</code>. In NumPy, all three loops — plus 3D batching and bias addition — collapse to one line:</p>
+
+<pre><code>import numpy as np
+
+A = np.array([[1, 2, 3], [4, 5, 6]])            # shape (2, 3)
+B = np.array([[7, 8], [9, 10], [11, 12]])       # shape (3, 2)
+
+C = A @ B                # array([[ 58,  64], [139, 154]])
+AT = A.T                 # shape (3, 2)
+
+# 3D batched projection (B, T, D_in) @ (D_in, D_out) + bias
+# out = x @ W + bias     # shape (B, T, D_out)</code></pre>
+
+<div class="callout bad">
+  <b>Silent square-matrix bug (<code>A * B</code> vs. <code>A @ B</code>):</b> In NumPy and PyTorch, <code>*</code> multiplies <b>element-by-element</b> (called the Hadamard product), whereas <code>@</code> performs <b>matrix multiplication</b>! On non-square shapes like <code>(2, 3)</code> and <code>(3, 2)</code>, <code>A * B</code> crashes loudly. On <em>square</em> shapes like <code>(2, 2)</code> and <code>(2, 2)</code>, <code>A * B</code> silently succeeds and gives completely wrong numbers!
+</div>
+
+<p><b>Hardware preview for <code>01.04</code>:</b> Look back at Section 2's stepper. Computing cell <code>C[0][0]</code> never needed cell <code>C[0][1]</code>, <code>C[1][0]</code>, or <code>C[1][1]</code>. Every cell in an output matrix is 100% independent — which is why GPUs pack thousands of tiny cores onto one chip to compute millions of output cells on the exact same clock tick.</p>
+
+<div class="check" id="check-star-vs-at">
+  <p class="q">Given two square NumPy arrays <code>U = np.array([[1, 2], [3, 4]])</code> and <code>V = np.array([[10, 0], [0, 10]])</code>, what is the top-right cell <code>[0, 1]</code> of <code>U * V</code> vs. <code>U @ V</code>?</p>
+  <div class="opts">
+    <button>Both give <code>20</code></button>
+    <button data-correct><code>U * V</code> gives <code>0</code> (<code>2 * 0</code>); <code>U @ V</code> gives <code>20</code> (<code>1*0 + 2*10</code>)</button>
+    <button><code>U * V</code> gives <code>20</code>; <code>U @ V</code> gives <code>0</code></button>
+  </div>
+  <div class="fb right"><p>Sharp catch! Element-wise <code>*</code> pairs <code>U[0, 1] = 2</code> with <code>V[0, 1] = 0</code> → <code>0</code>, whereas matrix multiply <code>@</code> dots row 0 <code>[1, 2]</code> with column 1 <code>[0, 10]</code> → <code>20</code>.</p></div>
+  <div class="fb wrong"><p>Check both rules on cell <code>[0, 1]</code>: <code>*</code> multiplies the two numbers sitting in slot <code>[0, 1]</code> (<code>2 * 0 = 0</code>). <code>@</code> dots row 0 of <code>U</code> (<code>[1, 2]</code>) with column 1 of <code>V</code> (<code>[0, 10]</code>) to get <code>20</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s6"><span class="sec-num">6</span>1-to-1 ML bridge, production gotchas, and when NOT to matmul</h2>
+
+<div class="callout warn">
+  <b>Where the Kitchen Cost Grid analogy breaks:</b> Kitchen orders hold small positive counts and two suppliers. Inside an LLM, activations and weights are negative as often as positive, matrices have thousands of columns, and layers stack into 3D or 4D tensors (adding an attention-head dimension <code>(B, H, T, D_head)</code> in Stage 2). Even in 4D, though, <code>@</code> always operates on the last two axes while carrying all leading axes forward unchanged.
+</div>
+
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Concept in <code>01.02</code></th><th><code>matmul_shapes.py</code></th><th>NumPy / PyTorch Production Equivalent</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>2D dot grid <code>(M, K) @ (K, N)</code></td><td><code>matmul(A, B)</code></td><td><code>A @ B</code> / <code>torch.matmul(A, B)</code></td></tr>
+    <tr><td>Row ↔ column flip</td><td><code>transpose(matrix)</code></td><td><code>A.T</code> / <code>x.transpose(-1, -2)</code></td></tr>
+    <tr><td>3D batched linear layer</td><td><code>batched_linear(x, W, bias)</code></td><td><code>torch.nn.Linear(D_in, D_out)</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3>Two real PyTorch &amp; systems gotchas</h3>
 <ol>
-  <li><b>From one dot product to a grid of dot products</b> — Hand-tracing <code>(2, 3) @ (3, 2)</code> cell by cell so the inner-dimension rule sticks forever.</li>
-  <li><b>Transposes &amp; flipping rows into columns</b> — Why <code>A.T</code> swaps <code>(R, C)</code> into <code>(C, R)</code> and why matrix multiply order matters (<code>A @ B != B @ A</code>).</li>
-  <li><b>Batched 3D LLM tensors</b> — Extending <code>(T, D_in) @ (D_in, D_out)</code> to a batch of sequences <code>(B, T, D_in) @ (D_in, D_out) + bias</code>.</li>
-  <li><b>Plain Python → NumPy <code>@</code></b> — Comparing your pure-Python loops against 1-line NumPy matrix multiplication.</li>
-  <li><b>Exercises</b> — Solve <code>matmul_shapes.py</code> locally with <code>pytest</code>.</li>
+  <li><b><code>nn.Linear(D_in, D_out)</code> stores weights as <code>(D_out, D_in)</code>:</b> When you inspect <code>layer.weight.shape</code> in PyTorch, it is transposed relative to <code>(D_in, D_out)</code>! Under the hood, PyTorch executes <code>x @ layer.weight.T + layer.bias</code> so each neuron's weights sit contiguously in one row of memory.</li>
+  <li><b>Never write <code>x.T</code> on a 3D or 4D tensor:</b> On a 2D matrix, <code>A.T</code> swaps axes 0 and 1. On a 3D tensor <code>(B, T, D)</code>, <code>x.T</code> reverses <em>all</em> axes into <code>(D, T, B)</code> — silently scrambling the batch axis! Always use explicit <code>x.transpose(-1, -2)</code> (or <code>np.swapaxes(x, -1, -2)</code>) on 3D+ tensors.</li>
 </ol>
+
+<h3>When NOT to run a full matrix multiply</h3>
+<ul>
+  <li><b>Per-channel scaling (diagonal matrices):</b> Scaling each of <code>D</code> features by a gain vector <code>g</code> takes <code>D</code> multiplies via element-wise <code>x * g</code> — building a <code>(D, D)</code> diagonal matrix and running <code>@</code> wastes <code>D×</code> more compute and memory.</li>
+  <li><b>Token embedding lookup:</b> Multiplying a one-hot vector of length <code>262,144</code> (Gemma 4's vocab size) by an embedding matrix wastes over 262,000 zero multiplies per token. Direct row indexing <code>E[token_id]</code> grabs the exact same vector in 1 memory read.</li>
+</ul>
+
+<div class="check" id="check-pytorch-gotchas">
+  <p class="q">You create <code>layer = torch.nn.Linear(64, 128)</code> and pass a 3D tensor <code>x</code> of shape <code>(4, 10, 64)</code>. What is <code>layer.weight.shape</code>, and why should you avoid <code>x.T</code> if you want to swap only the last two axes of <code>x</code>?</p>
+  <div class="opts">
+    <button><code>layer.weight.shape</code> is <code>(64, 128)</code>, and <code>x.T</code> swaps only the last two axes</button>
+    <button data-correct><code>layer.weight.shape</code> is <code>(128, 64)</code> (transposed internally), and <code>x.T</code> reverses all three axes to <code>(64, 10, 4)</code> instead of <code>(4, 64, 10)</code></button>
+    <button><code>layer.weight.shape</code> is <code>(4, 128)</code>, and <code>x.T</code> raises a syntax error</button>
+  </div>
+  <div class="fb right"><p>Spot on! Remembering PyTorch's <code>(D_out, D_in)</code> storage and using explicit <code>.transpose(-1, -2)</code> on 3D+ tensors saves hours of silent shape debugging.</p></div>
+  <div class="fb wrong"><p>Check both facts: PyTorch stores each output neuron as a row (<code>(D_out, D_in) = (128, 64)</code>) and runs <code>x @ W.T</code>; meanwhile <code>.T</code> reverses <em>every</em> axis, turning <code>(4, 10, 64)</code> into <code>(64, 10, 4)</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="summary"><span class="sec-num">✓</span>What to remember</h2>
+<ol>
+  <li><b>Domino Rule:</b> <code>(M, K) @ (K, N) → (M, N)</code> — inner <code>K</code> must match and collapses; outer <code>(M, N)</code> survives.</li>
+  <li><b>Every cell is one dot product:</b> <code>C[i][j]</code> equals row <code>i</code> of <code>A</code> dotted with column <code>j</code> of <code>B</code>, and all <code>M × N</code> cells are independent (ideal for GPU parallelism).</li>
+  <li><b>Order matters &amp; transpose flips rows/cols:</b> <code>A @ B != B @ A</code>, and <code>A.T</code> swaps <code>(R, C) → (C, R)</code> (enabling <code>Q @ K.T</code>); use <code>.transpose(-1, -2)</code> on 3D+ tensors.</li>
+  <li><b>Batched 3D linear layers preserve leading axes:</b> <code>(B, T, D_in) @ (D_in, D_out) + bias → (B, T, D_out)</code> and cost <code>2 × B × T × D_in × D_out</code> FLOPs.</li>
+  <li><b>Never confuse <code>*</code> with <code>@</code>:</b> <code>*</code> is element-wise and silently succeeds on square matrices; <code>@</code> is matrix multiplication.</li>
+</ol>
+
+<div class="review" id="review"></div>
+
+<!-- ============================================================ -->
+<h2 id="exercises"><span class="sec-num">✎</span>Exercises</h2>
+
+<div class="exercise">
+  <div class="tier core">Core · local CPU code (pytest)</div>
+  <h4>Implement <code>matmul_shapes.py</code></h4>
+  <p>Open <a href="../../../../exercises/01-matrices-and-gpus/matmul_shapes.py"><code>matmul_shapes.py</code></a> and implement <code>dot</code>, <code>transpose</code>, <code>matmul</code>, and <code>batched_linear</code> in pure Python (guarding empty, ragged, and incompatible shapes without mutating inputs). Answer the three <em>Say it out loud</em> prompts at the top of the file, then run:</p>
+  <pre class="plain"><code>python3 -m pytest -k matmul_shapes</code></pre>
+</div>
 
 <nav class="chapter-nav">
   <a href="vectors-and-dot-products.html"><small>← Previous</small>Vectors, distance &amp; dot products (Python → NumPy)</a>
@@ -50,14 +358,143 @@
 
 </main>
 <script>
-document.querySelectorAll("[data-copy]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const txt = btn.getAttribute("data-copy");
-    const done = () => { const o = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = o), 1400); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done);
-    else { const ta = document.createElement("textarea"); ta.value = txt; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); done(); }
-  });
-});
+(function () {
+  /* ---- Widget 1: Step-through (2, 3) @ (3, 2) player (#viz-matmul-step) ---- */
+  (function () {
+    const host = document.getElementById("viz-matmul-step");
+    if (!host || !window.V) return;
+
+    const A = [[1, 2, 3], [4, 5, 6]];
+    const B = [[7, 8], [9, 10], [11, 12]];
+    const frames = [
+      { r: 0, c: 0, C: [["58", "·"], ["·", "·"]], msg: "<b>Cell C[0][0]</b> = row 0 <code>[1, 2, 3]</code> · col 0 <code>[7, 9, 11]</code> = <code>1·7 + 2·9 + 3·11 = 7 + 18 + 33 = <b>58</b></code>" },
+      { r: 0, c: 1, C: [["58", "64"], ["·", "·"]], msg: "<b>Cell C[0][1]</b> = row 0 <code>[1, 2, 3]</code> · col 1 <code>[8, 10, 12]</code> = <code>1·8 + 2·10 + 3·12 = 8 + 20 + 36 = <b>64</b></code>" },
+      { r: 1, c: 0, C: [["58", "64"], ["139", "·"]], msg: "<b>Cell C[1][0]</b> = row 1 <code>[4, 5, 6]</code> · col 0 <code>[7, 9, 11]</code> = <code>4·7 + 5·9 + 6·11 = 28 + 45 + 66 = <b>139</b></code>" },
+      { r: 1, c: 1, C: [["58", "64"], ["139", "154"]], done: true, msg: "<b>Cell C[1][1]</b> = row 1 <code>[4, 5, 6]</code> · col 1 <code>[8, 10, 12]</code> = <code>4·8 + 5·10 + 6·12 = 32 + 50 + 72 = <b>154</b></code> — Done! All 4 cells are independent." }
+    ];
+
+    function matBox(title, rows, cellStyle) {
+      const box = V.el("div", { style: "display:flex;flex-direction:column;gap:4px;align-items:center" },
+        V.el("div", { class: "small muted" }, title));
+      const grid = V.el("div", { style: `display:grid;grid-template-columns:repeat(${rows[0].length},42px);gap:4px` });
+      rows.forEach((row, i) => row.forEach((val, j) => {
+        const st = cellStyle(i, j, val);
+        grid.append(V.el("div", {
+          style: `height:34px;display:flex;align-items:center;justify-content:center;border-radius:6px;font:700 0.86rem var(--mono);border:1.5px solid ${st.bd};background:${st.bg};color:${st.fg}`
+        }, String(val)));
+      }));
+      box.append(grid);
+      return box;
+    }
+
+    V.player(host, {
+      frames,
+      speed: 1400,
+      draw(f, stage) {
+        const row = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:center" });
+        row.append(
+          matBox("A (2, 3)", A, (i) => i === f.r
+            ? { bg: "var(--accent-soft)", bd: "var(--accent)", fg: "var(--accent)" }
+            : { bg: "var(--surface-2)", bd: "var(--border)", fg: "var(--muted)" }),
+          V.el("div", { style: "font:700 1.2rem var(--mono);color:var(--muted)" }, "@"),
+          matBox("B (3, 2)", B, (_, j) => j === f.c
+            ? { bg: "var(--warn-soft)", bd: "var(--warn)", fg: "var(--warn)" }
+            : { bg: "var(--surface-2)", bd: "var(--border)", fg: "var(--muted)" }),
+          V.el("div", { style: "font:700 1.2rem var(--mono);color:var(--muted)" }, "="),
+          matBox("C (2, 2)", f.C, (i, j, val) => (i === f.r && j === f.c)
+            ? { bg: "var(--ok)", bd: "var(--ok)", fg: "var(--on-accent)" }
+            : val !== "·"
+              ? { bg: "var(--ok-soft)", bd: "var(--ok)", fg: "var(--ok)" }
+              : { bg: "var(--surface-2)", bd: "var(--border)", fg: "var(--faint)" })
+        );
+        stage.append(row);
+      }
+    });
+  })();
+
+  /* ---- Widget 2: Batched 3D Shape & FLOP Explorer (#viz-shape-checker) ---- */
+  (function () {
+    const host = document.getElementById("viz-shape-checker");
+    if (!host || !window.V) return;
+
+    const presets = [
+      { label: "Toy (2, 2, 3) → 2", B: 2, T: 2, Din: 3, Dout: 2 },
+      { label: "Mini Batch (8, 64, 128) → 256", B: 8, T: 64, Din: 128, Dout: 256 },
+      { label: "Prefill Layer (1, 512, 512) → 2048", B: 1, T: 512, Din: 512, Dout: 2048 },
+      { label: "Decode 1 Token (1, 1, 512) → 2048", B: 1, T: 1, Din: 512, Dout: 2048 }
+    ];
+    let st = { B: 2, T: 2, Din: 3, Dout: 2 };
+
+    const wrap = V.el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const pRow = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
+    const btns = [];
+    const controls = V.el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px" });
+
+    function makeSlider(key, label, min, max, step) {
+      const lbl = V.el("div", { class: "small muted" });
+      const inp = V.el("input", { type: "range", min: String(min), max: String(max), step: String(step), value: String(st[key]), style: "width:100%;accent-color:var(--accent)" });
+      inp.addEventListener("input", () => { st[key] = Number(inp.value); paint(); });
+      const box = V.el("div", {}, lbl, inp);
+      return { key, lbl, inp, box };
+    }
+    const sliders = [
+      makeSlider("B", "Batch B", 1, 16, 1),
+      makeSlider("T", "Tokens T", 1, 512, 1),
+      makeSlider("Din", "D_in", 2, 512, 1),
+      makeSlider("Dout", "D_out", 2, 2048, 1)
+    ];
+    sliders.forEach((s) => controls.append(s.box));
+
+    const eqBanner = V.el("div", { style: "padding:10px 12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border-strong);font:700 0.9rem var(--mono);text-align:center;color:var(--text-strong)" });
+    const kpiRow = V.el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px" });
+    wrap.append(pRow, controls, eqBanner, kpiRow);
+    host.append(wrap);
+
+    function fmtNum(n) {
+      if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+      if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+      return String(n);
+    }
+
+    function paint() {
+      btns.forEach((b, i) => {
+        const p = presets[i];
+        const active = p.B === st.B && p.T === st.T && p.Din === st.Din && p.Dout === st.Dout;
+        b.className = active ? "btn primary" : "btn";
+      });
+      sliders.forEach((s) => {
+        s.inp.value = String(st[s.key]);
+        s.lbl.innerHTML = `${s.key}: <b>${st[s.key]}</b>`;
+      });
+
+      const params = st.Din * st.Dout + st.Dout;
+      const flops = 2 * st.B * st.T * st.Din * st.Dout;
+      const outElems = st.B * st.T * st.Dout;
+
+      eqBanner.innerHTML = `x <span style="color:var(--accent)">(${st.B}, ${st.T}, ${st.Din})</span> @ W <span style="color:var(--warn)">(${st.Din}, ${st.Dout})</span> + b <span style="color:var(--muted)">(${st.Dout},)</span> → out <span style="color:var(--ok)">(${st.B}, ${st.T}, ${st.Dout})</span>`;
+      kpiRow.replaceChildren(
+        V.el("div", { style: "padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)" },
+          V.el("div", { class: "small muted" }, "Output numbers"),
+          V.el("div", { style: "font:700 1.05rem var(--mono);color:var(--ok)" }, fmtNum(outElems))),
+        V.el("div", { style: "padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)" },
+          V.el("div", { class: "small muted" }, "Layer parameters (W + b)"),
+          V.el("div", { style: "font:700 1.05rem var(--mono);color:var(--accent)" }, fmtNum(params))),
+        V.el("div", { style: "padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)" },
+          V.el("div", { class: "small muted" }, "Matmul FLOPs (2·B·T·Din·Dout)"),
+          V.el("div", { style: "font:700 1.05rem var(--mono);color:var(--warn)" }, fmtNum(flops)))
+      );
+    }
+
+    presets.forEach((p) => {
+      const b = V.el("button", { type: "button", class: "btn" }, p.label);
+      b.addEventListener("click", () => { st = { B: p.B, T: p.T, Din: p.Din, Dout: p.Dout }; paint(); });
+      btns.push(b);
+      pRow.append(b);
+    });
+    paint();
+  })();
+})();
 </script>
 </body>
 </html>

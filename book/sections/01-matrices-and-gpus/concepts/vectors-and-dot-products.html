@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="topic" content="01.01">
-  <meta name="status" content="outline">
   <title>Vectors, distance &amp; dot products (Python → NumPy)</title>
   <script>try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem("gpu-lab:theme")) || "dark"; } catch (e) {}</script>
   <link rel="stylesheet" href="../../../assets/style.css">
@@ -19,29 +18,402 @@
 <header class="chapter-head">
   <div class="eyebrow">Phase 0B · Subject 01 · Vectors, Matrices, NumPy &amp; GPU Hardware</div>
   <h1>Vectors, distance &amp; dot products (Python → NumPy)</h1>
-  <div class="meta"><span><span class="kind k-outline">Outline</span> ready for zero-abstraction teach or full chapter</span><span><span class="badge P0">P0</span></span></div>
+  <div class="meta">
+    <span><span class="badge P0">P0</span> First-principles vector math</span>
+    <span>about 18 minutes</span>
+    <span>7 quick checks · 1 CPU exercise</span>
+  </div>
 </header>
 
-<p>Why ML encodes words, sounds, and features as vectors: <code>L1</code>/<code>L2</code> norms, Euclidean distance, dot products as alignment, and cosine similarity in plain Python first — then side-by-side with NumPy.</p>
+<p>Every AI model — whether Gemma 4 reading a prompt or a voice-cloning model matching a caller's voice — represents words, sounds, and features as fixed-length lists of numbers called <b>vectors</b>. Once you trace vector length, Euclidean distance, dot products, and cosine similarity by hand on 2-number Python lists, NumPy's <code>u + v</code> and <code>u @ v</code> stop feeling like opaque library tricks and read as direct shorthand for the loops you already know.</p>
 
-<div class="outline-banner">
-  <div>
-    <b>Zero-abstraction blueprint ready.</b> Study this interactively with Gemini (starting from small toy numbers and physical intuition), or expand it into a full visual chapter.
-  </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button class="btn primary" type="button" data-copy="teach me vectors, distance & dot products (Python to NumPy) from first principles with a small toy example">Copy teach prompt</button>
-    <button class="btn" type="button" data-copy="write the full visual chapter for 01.01 (Vectors, distance & dot products (Python → NumPy)) following write-chapter, visuals-and-layout, and review-chapter">Copy write-chapter prompt</button>
-  </div>
+<div class="learn-list">
+  <h4>By the end you'll be able to</h4>
+  <ol>
+    <li>Represent items as <b>vectors</b> and compute element-wise addition, scalar scaling, <code>L1</code>/<code>L2</code> norms, and Euclidean distance in plain Python.</li>
+    <li>Predict the sign (positive, zero, negative) and geometric meaning of a <b>dot product</b> without reaching for a calculator.</li>
+    <li>Explain how a long vector hijacks raw dot products — and how <b>cosine similarity</b> isolates pure direction.</li>
+    <li>Translate plain-Python <code>zip</code>/<code>sum</code> vector loops 1-to-1 into NumPy (<code>u + v</code>, <code>k * u</code>, <code>u @ v</code>) without falling into Python list concatenation traps.</li>
+  </ol>
 </div>
 
-<h2 id="s1"><span class="sec-num">1</span>Planned no-abstraction arc</h2>
+<p class="muted small">How to read this: work top to bottom and answer every quick check before scrolling past it. Builds on <a href="../../00-python-for-ml/concepts/math-in-plain-python.html">Doing math in plain Python: formulas, stats &amp; 2D grids</a>.</p>
+
+<!-- ============================================================ -->
+<h2 id="s1"><span class="sec-num">1</span>Why does ML turn words, voices, and drinks into lists of numbers?</h2>
+
+<div class="story">
+  <p>Suppose you are building a café recommender or a voice-agent intent router. A user asks for something close to <code>"espresso"</code>. You try comparing strings in Python: <code>"espresso" == "cortado"</code> returns <code>False</code>, and <code>"espresso" == "lemonade"</code> also returns <code>False</code>. To Python, two text strings either match character-for-character or tell you nothing about how close they are.</p>
+  <p>Now replace each drink with two measured numbers — <code>[sweetness, roastiness]</code> on a 0–5 scale: <code>espresso = [1, 4]</code>, <code>cortado = [2, 3]</code>, and <code>lemonade = [4, 1]</code>. Suddenly closeness is arithmetic. You can subtract, measure distance, and score alignment on a 2D map.</p>
+</div>
+
+<p>That fixed-length list of numbers is a <b>vector</b>. Throughout this chapter, carry one picture in your head: a <b>Flavor Compass</b>. Every vector is an arrow starting at the origin <code>(0, 0)</code> and pointing to its coordinates <code>[sweetness, roastiness]</code>. Two drinks with similar flavor profiles point in nearly the same direction and land near each other on the map.</p>
+
+<div class="figure">
+  <svg class="viz" viewBox="0 0 680 280" style="max-width:680px;margin:0 auto" role="img" aria-label="2D Flavor Compass plotting espresso at (1, 4), cortado at (2, 3), and lemonade at (4, 1) as arrows from the origin">
+    <defs>
+      <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
+      </marker>
+      <marker id="arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ok)"/>
+      </marker>
+      <marker id="arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warn)"/>
+      </marker>
+    </defs>
+
+    <!-- Left panel: 2D grid -->
+    <rect x="14" y="14" width="330" height="252" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <!-- Grid lines: origin at (62, 232), step 50px -->
+    <g stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3">
+      <line x1="112" y1="32" x2="112" y2="232"/>
+      <line x1="162" y1="32" x2="162" y2="232"/>
+      <line x1="212" y1="32" x2="212" y2="232"/>
+      <line x1="262" y1="32" x2="262" y2="232"/>
+      <line x1="62" y1="182" x2="312" y2="182"/>
+      <line x1="62" y1="132" x2="312" y2="132"/>
+      <line x1="62" y1="82" x2="312" y2="82"/>
+      <line x1="62" y1="32" x2="312" y2="32"/>
+    </g>
+    <!-- Axes -->
+    <line x1="62" y1="232" x2="318" y2="232" stroke="var(--muted)" stroke-width="1.8"/>
+    <line x1="62" y1="232" x2="62" y2="26" stroke="var(--muted)" stroke-width="1.8"/>
+    <text x="190" y="256" font-family="var(--ui)" font-size="12" fill="var(--muted)" text-anchor="middle">sweetness (axis 0) →</text>
+    <text x="28" y="132" font-family="var(--ui)" font-size="12" fill="var(--muted)" text-anchor="middle" transform="rotate(-90 28 132)">roastiness (axis 1) →</text>
+    <text x="52" y="246" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="end">0</text>
+    <text x="112" y="246" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="middle">1</text>
+    <text x="162" y="246" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="middle">2</text>
+    <text x="212" y="246" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="middle">3</text>
+    <text x="262" y="246" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="middle">4</text>
+    <text x="52" y="186" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="end">1</text>
+    <text x="52" y="136" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="end">2</text>
+    <text x="52" y="86" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="end">3</text>
+    <text x="52" y="36" font-family="var(--mono)" font-size="11" fill="var(--muted)" text-anchor="end">4</text>
+
+    <!-- Vectors -->
+    <!-- espresso [1, 4] -> (112, 32) -->
+    <line x1="62" y1="232" x2="110" y2="38" stroke="var(--accent)" stroke-width="2.6" marker-end="url(#arr-a)"/>
+    <circle cx="112" cy="32" r="4" fill="var(--accent)"/>
+    <text x="122" y="37" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--accent)">espresso [1, 4]</text>
+
+    <!-- cortado [2, 3] -> (162, 82) -->
+    <line x1="62" y1="232" x2="158" y2="87" stroke="var(--ok)" stroke-width="2.6" marker-end="url(#arr-ok)"/>
+    <circle cx="162" cy="82" r="4" fill="var(--ok)"/>
+    <text x="172" y="86" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--ok)">cortado [2, 3]</text>
+
+    <!-- lemonade [4, 1] -> (262, 182) -->
+    <line x1="62" y1="232" x2="256" y2="184" stroke="var(--warn)" stroke-width="2.6" marker-end="url(#arr-w)"/>
+    <circle cx="262" cy="182" r="4" fill="var(--warn)"/>
+    <text x="200" y="170" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--warn)">lemonade [4, 1]</text>
+
+    <!-- Right panel: Numeric summary -->
+    <rect x="362" y="14" width="304" height="252" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="380" y="42" font-family="var(--ui)" font-size="14" font-weight="700" fill="var(--text-strong)">Turning closeness into numbers</text>
+    <text x="380" y="64" font-family="var(--ui)" font-size="12" fill="var(--muted)">Query: espresso = [1, 4]</text>
+
+    <rect x="380" y="80" width="268" height="72" rx="8" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.3"/>
+    <text x="394" y="102" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--ok)">vs. cortado [2, 3]</text>
+    <text x="394" y="122" font-family="var(--mono)" font-size="12" fill="var(--text-strong)">distance = 1.41   cos = 0.94</text>
+    <text x="394" y="140" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">Close tip, narrow angle → strong match</text>
+
+    <rect x="380" y="166" width="268" height="72" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.3"/>
+    <text x="394" y="188" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--warn)">vs. lemonade [4, 1]</text>
+    <text x="394" y="208" font-family="var(--mono)" font-size="12" fill="var(--text-strong)">distance = 4.24   cos = 0.47</text>
+    <text x="394" y="226" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">Far tip, wide angle → weak match</text>
+  </svg>
+  <div class="cap">Every item becomes a fixed-length list of coordinates. <b>espresso</b> and <b>cortado</b> land <code>1.41</code> units apart with a narrow angle (<code>cos = 0.94</code>), whereas <b>lemonade</b> sits <code>4.24</code> units away (<code>cos = 0.47</code>).</div>
+</div>
+
+<p>The exact same idea powers both capstones in this book: in <b>Capstone 1</b>, Gemma 4 converts every token into a vector of thousands of floats so words with related meanings point in similar directions; in <b>Capstone 2</b>, a voice encoder turns a 3-second clip into a speaker embedding vector so you can verify whether cloned audio matches the target speaker.</p>
+
+<!-- ============================================================ -->
+<h2 id="s2"><span class="sec-num">2</span>How do you move, stretch, and measure an arrow?</h2>
+
+<p>Before comparing angles, you need four everyday operations on vectors: adding two vectors, stretching a vector by a single number (a <b>scalar</b>), measuring an arrow's length (its <b>norm</b>), and measuring the gap between two arrow tips (<b>distance</b>).</p>
+
+<p>Adding and scaling reuse the exact <code>zip</code> and comprehension patterns from Subject 00. Always guard unequal lengths first so <code>zip</code> never silently drops coordinates:</p>
+
+<pre><code>u = [1.0, 2.0]
+v = [3.0, 1.0]
+
+# Add element-by-element (tip-to-tail on the map)
+moved = [a + b for a, b in zip(u, v)]   # [4.0, 3.0]
+
+# Scale every coordinate by a scalar
+double_u = [2.0 * x for x in u]         # [2.0, 4.0]
+flip_u   = [-1.0 * x for x in u]        # [-1.0, -2.0]</code></pre>
+
+<p>Now suppose you want the distance between <code>p = [1, 2]</code> and <code>q = [4, 6]</code>. First subtract them to get the displacement arrow <code>diff = [4 - 1, 6 - 2] = [3, 4]</code>. A tempting naive attempt is summing the raw coordinates of <code>diff</code>. Watch it break on <code>[3, -3]</code>: <code>3 + (-3) = 0</code>! Opposite signs cancel out and claim a nonzero step has zero length.</p>
+
+<p>To prevent sign cancellation, ML uses two standard length measures (<b>norms</b>) on <code>diff = [3, 4]</code>:</p>
+
+<ul>
+  <li><b><code>L1</code> norm (Manhattan / city-block length):</b> take absolute values first, then sum: <code>|3| + |4| = 7</code>. Picture walking east 3 blocks and north 4 blocks along city streets.</li>
+  <li><b><code>L2</code> norm (Euclidean / crow-flies length):</b> square each coordinate, sum, then take the square root: <code>sqrt(3² + 4²) = sqrt(9 + 16) = sqrt(25) = 5.0</code>. Picture flying straight along the triangle hypotenuse.</li>
+  <li><b>Unit vector:</b> divide a nonzero vector by its <code>L2</code> norm: <code>[3 / 5.0, 4 / 5.0] = [0.6, 0.8]</code>. Its new <code>L2</code> length is <code>sqrt(0.36 + 0.64) = 1.0</code> — pure direction with length stripped away.</li>
+</ul>
+
+<div class="figure">
+  <svg class="viz" viewBox="0 0 680 230" style="max-width:680px;margin:0 auto" role="img" aria-label="Right triangle showing L1 city-block path of 3 plus 4 equals 7 versus L2 crow-flies hypotenuse of 5.0 and unit vector (0.6, 0.8)">
+    <rect x="14" y="14" width="350" height="202" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <!-- Origin (60, 185), scale 55px per unit -> (3, 4) is (225, 35) (wait: 4*35=140 -> scale 35px: x=60+3*55=225, y=185-4*35=45) -->
+    <!-- Let's use uniform scale 36px/unit: origin (70, 184) -> (3, 4) = (70+108, 184-144) = (178, 40) -->
+    <line x1="70" y1="184" x2="178" y2="184" stroke="var(--warn)" stroke-width="3" stroke-dasharray="6 4"/>
+    <line x1="178" y1="184" x2="178" y2="40" stroke="var(--warn)" stroke-width="3" stroke-dasharray="6 4"/>
+    <line x1="70" y1="184" x2="178" y2="40" stroke="var(--accent)" stroke-width="3.2"/>
+    <!-- Unit vector (0.6, 0.8) -> (70 + 21.6, 184 - 28.8) = (91.6, 155.2) -->
+    <line x1="70" y1="184" x2="92" y2="155" stroke="var(--ok)" stroke-width="4.5"/>
+    <circle cx="70" cy="184" r="4" fill="var(--text-strong)"/>
+    <circle cx="178" cy="40" r="4.5" fill="var(--accent)"/>
+    <circle cx="92" cy="155" r="4" fill="var(--ok)"/>
+
+    <text x="124" y="202" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--warn)" text-anchor="middle">|3| = 3</text>
+    <text x="190" y="116" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--warn)">|4| = 4</text>
+    <text x="188" y="38" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--accent)">v = [3, 4]</text>
+    <text x="22" y="102" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--accent)">L2 = 5.0</text>
+    <text x="104" y="164" font-family="var(--mono)" font-size="11.5" font-weight="700" fill="var(--ok)">unit [0.6, 0.8]</text>
+    <text x="234" y="150" font-family="var(--ui)" font-size="11.5" fill="var(--warn)">L1 = 3 + 4 = 7</text>
+    <text x="234" y="168" font-family="var(--ui)" font-size="11.5" fill="var(--muted)">(city blocks)</text>
+
+    <!-- Right panel formulas -->
+    <rect x="380" y="14" width="286" height="202" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <text x="398" y="42" font-family="var(--ui)" font-size="13.5" font-weight="700" fill="var(--text-strong)">Three length rules on [3, 4]</text>
+
+    <rect x="398" y="56" width="250" height="44" rx="6" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.2"/>
+    <text x="410" y="75" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--warn)">L1: sum(|x|) = 7</text>
+    <text x="410" y="92" font-family="var(--ui)" font-size="11" fill="var(--muted)">Penalizes every axis linearly</text>
+
+    <rect x="398" y="108" width="250" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="410" y="127" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--accent)">L2: sqrt(sum(x²)) = 5.0</text>
+    <text x="410" y="144" font-family="var(--ui)" font-size="11" fill="var(--muted)">Straight-line arrow length</text>
+
+    <rect x="398" y="160" width="250" height="44" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.2"/>
+    <text x="410" y="179" font-family="var(--mono)" font-size="12" font-weight="700" fill="var(--ok)">dist(p, q) = L2(p - q)</text>
+    <text x="410" y="196" font-family="var(--ui)" font-size="11" fill="var(--muted)">Gap between two arrow tips</text>
+  </svg>
+  <div class="cap">On <code>v = [3, 4]</code>, city-block <code>L1</code> walks <code>3 + 4 = 7</code>, crow-flies <code>L2</code> cuts straight across at <code>5.0</code>, and dividing by <code>5.0</code> shrinks the arrow to unit length <code>1.0</code> without changing its angle.</div>
+</div>
+
+<div class="keyidea"><b>Euclidean distance is the <code>L2</code> norm of the difference:</b> subtract two vectors element-by-element, square every coordinate, sum, and take <code>math.sqrt</code>. Always non-negative, and zero only when the two vectors are identical.</div>
+
+<div class="check" id="check-signed-diff-vs-norm">
+  <p class="q">You want the distance between <code>a = [5, 1]</code> and <code>b = [2, 4]</code>. A teammate writes <code>sum(x - y for x, y in zip(a, b))</code>. What does their expression return, and what is the true <code>L1</code> distance?</p>
+  <div class="opts">
+    <button>Their expression returns <code>6</code>, matching the true <code>L1</code> distance</button>
+    <button data-correct>Their expression returns <code>0</code> because <code>+3</code> and <code>-3</code> cancel; true <code>L1</code> distance is <code>6</code></button>
+    <button>Their expression returns <code>-6</code>; true <code>L1</code> distance is <code>3</code></button>
+  </div>
+  <div class="fb right"><p>Exact! The differences are <code>5 - 2 = +3</code> and <code>1 - 4 = -3</code>, which sum to <code>0</code>. Taking <code>abs()</code> first gives <code>|3| + |-3| = 6</code>.</p></div>
+  <div class="fb wrong"><p>Check each coordinate pair separately: first <code>5 - 2 = +3</code>, second <code>1 - 4 = -3</code>. Without <code>abs()</code> (for <code>L1</code>) or squaring (for <code>L2</code>), opposite-signed errors cancel each other out.</p></div>
+</div>
+
+<div class="check" id="check-negative-scaling">
+  <p class="q">Vector <code>v = [3, 4]</code> has <code>L2</code> norm <code>5.0</code>. If you multiply every coordinate by <code>-3</code> to get <code>w = [-9, -12]</code>, what is the <code>L2</code> norm of <code>w</code>?</p>
+  <div class="opts">
+    <button><code>-15.0</code> — norms keep the sign of the scalar</button>
+    <button><code>45.0</code> — squaring multiplies the norm by <code>(-3)² = 9</code></button>
+    <button data-correct><code>15.0</code> — length multiplies by <code>|-3| = 3</code> while the arrow flips 180°</button>
+  </div>
+  <div class="fb right"><p>Right! <code>sqrt((-9)² + (-12)²) = sqrt(81 + 144) = sqrt(225) = 15.0</code>. Scaling any vector by <code>k</code> scales its <code>L2</code> norm by <code>|k|</code>.</p></div>
+  <div class="fb wrong"><p>Remember what squaring and taking a square root do to a factor <code>k</code>: <code>sqrt(k² · (x² + y²)) = |k| · sqrt(x² + y²)</code>. Lengths can never be negative — the minus sign flips the arrow's direction, not its length.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s3"><span class="sec-num">3</span>How do you score whether two arrows point the same way?</h2>
+
+<div class="story">
+  <p>Euclidean distance works great when scale matters — until a tiny sip and a giant pitcher break it. Compare a single shot <code>sip = [1, 1]</code> with a 10-shot carafe <code>pitcher = [10, 10]</code>. Both have the exact same 50/50 sweetness-to-roast ratio, yet their Euclidean distance is <code>sqrt(9² + 9²) = sqrt(162) ≈ 12.73</code>! Distance calls them wildly different.</p>
+</div>
+
+<p>To measure how strongly two arrows align, multiply matching coordinates and sum the products. That single number is the <b>dot product</b> (written <code>a · b</code> in math and <code>a @ b</code> in NumPy):</p>
+
+<pre><code>def dot_pair(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+print(dot_pair([2, 1], [4, 2]))     # 2*4 + 1*2 = +10  (same direction)
+print(dot_pair([2, 1], [-1, 2]))    # 2*(-1) + 1*2 = 0 (90° perpendicular)
+print(dot_pair([2, 1], [-2, -1]))   # 2*(-2) + 1*(-1) = -5 (opposite)</code></pre>
+
+<p>Look at the sign of those three numbers — it tells you the angle at a glance:</p>
+<ul>
+  <li><b>Positive (<code>&gt; 0</code>):</b> the arrows lean in the same general direction (angle <code>&lt; 90°</code>).</li>
+  <li><b>Zero (<code>== 0</code>):</b> the arrows are <b>orthogonal</b> (exact <code>90°</code> — zero overlap).</li>
+  <li><b>Negative (<code>&lt; 0</code>):</b> the arrows pull against each other (angle <code>&gt; 90°</code>).</li>
+</ul>
+
+<div class="figure">
+  <div id="viz-dot-compass"></div>
+  <div class="cap">Click the presets (especially <b>90° Orthogonal</b> and <b>Giant Pitcher 5×</b>) or drag the angle and length sliders for arrow <code>b</code>. Watch how <code>a · b</code> changes with <em>both</em> angle and length, while <code>cos(θ)</code> ignores length completely.</div>
+</div>
+
+<div class="check" id="check-dot-vs-scale">
+  <p class="q">You have two nonzero vectors <code>a</code> and <code>b</code> with <code>a · b = 4.0</code> and <code>cos(θ) = 0.8</code>. Now you multiply every coordinate of <code>b</code> by <code>5</code>. What are the new <code>a · (5b)</code> and <code>cos(θ)</code>?</p>
+  <div class="opts">
+    <button><code>a · (5b) = 20.0</code> and <code>cos(θ) = 4.0</code></button>
+    <button data-correct><code>a · (5b) = 20.0</code> and <code>cos(θ) = 0.8</code></button>
+    <button><code>a · (5b) = 4.0</code> and <code>cos(θ) = 0.16</code></button>
+  </div>
+  <div class="fb right"><p>Spot on! Multiplying <code>b</code> by <code>5</code> multiplies every term <code>a[i] * (5 * b[i])</code> by <code>5</code>, so the dot product scales to <code>20.0</code>. Because <code>||5b||₂</code> also grows by <code>5</code>, the factor of <code>5</code> cancels in cosine similarity, leaving <code>0.8</code> unchanged.</p></div>
+  <div class="fb wrong"><p>Cosine similarity always stays inside <code>[-1.0, 1.0]</code> — stretching an arrow 5× makes it longer without rotating its angle. The raw dot product grows 5×, while the angle score stays fixed at <code>0.8</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s4"><span class="sec-num">4</span>Why does a giant vector hijack the dot product — and how does cosine fix it?</h2>
+
+<p>The interactive compass above already hinted at the raw dot product's flaw. Watch it break in a concrete 2-candidate search:</p>
+
+<pre><code>query        = [1, 0]   # pure sweetness, length 1.0
+exact_match  = [1, 0]   # identical direction, length 1.0
+loud_partial = [3, 4]   # 53.1° off-angle, length 5.0
+
+# Raw dot products:
+# query · exact_match  = 1*1 + 0*0 = 1.0
+# query · loud_partial = 1*3 + 0*4 = 3.0  &lt;-- WRONG winner!</code></pre>
+
+<p>Even though <code>exact_match</code> points in the <b>exact</b> direction of <code>query</code> (0° apart) and <code>loud_partial</code> is <code>53.1°</code> off, raw dot product ranks <code>loud_partial</code> 3× higher because <code>loud_partial</code> is <code>5</code> units long!</p>
+
+<p>The fix follows straight from Section 2: divide out both lengths before comparing. That normalized dot product is <b>cosine similarity</b>:</p>
+
+<pre class="plain"><code>cos(a, b) = (a · b) / (||a||₂ * ||b||₂)
+
+# Now re-score the exact same candidates:
+# cos(query, exact_match)  = 1.0 / (1.0 * 1.0) = 1.00  &lt;-- winner!
+# cos(query, loud_partial) = 3.0 / (1.0 * 5.0) = 0.60</code></pre>
+
+<div class="keyidea"><b>Cosine similarity strips out magnitude and keeps only angle:</b> dividing <code>a · b</code> by <code>||a||₂ · ||b||₂</code> pins every score cleanly inside <code>[-1.0, +1.0]</code> (<code>+1.0</code> identical direction, <code>0.0</code> perpendicular, <code>-1.0</code> opposite).</div>
+
+<p><b>Guard the zero vector:</b> if either <code>a</code> or <code>b</code> is all zeros (<code>[0.0, 0.0]</code>), its <code>L2</code> norm is <code>0.0</code> — a zero arrow has no direction at all. Dividing by <code>0.0</code> raises <code>ZeroDivisionError</code> (or produces <code>NaN</code> in NumPy), so production code checks <code>if norm_a == 0 or norm_b == 0: raise ValueError(...)</code> upfront.</p>
+
+<details class="aside deeper">
+  <summary>Go deeper: Why vector databases normalize once and use plain dot products at search time</summary>
+  <p>Notice the algebraic identity <code>cos(a, b) = (a / ||a||₂) · (b / ||b||₂)</code>. If you pre-divide every stored embedding by its <code>L2</code> norm once at index time (turning every row into a unit vector of length <code>1.0</code>), then at query time you only normalize the single query vector and run a plain dot product <code>q_hat @ db.T</code>! That skips millions of square roots and divisions per search while giving the exact same cosine ranking.</p>
+</details>
+
+<div class="check" id="check-cosine-values">
+  <p class="q">What are <code>cos([3, 4], [6, 8])</code> and <code>cos([3, 4], [-3, -4])</code>?</p>
+  <div class="opts">
+    <button><code>2.0</code> and <code>-1.0</code></button>
+    <button data-correct><code>1.0</code> and <code>-1.0</code></button>
+    <button><code>0.5</code> and <code>0.0</code></button>
+  </div>
+  <div class="fb right"><p>Right! <code>[6, 8]</code> is <code>2 × [3, 4]</code> (exact same direction → <code>+1.0</code>), and <code>[-3, -4]</code> is <code>-1 × [3, 4]</code> (exact opposite direction → <code>-1.0</code>).</p></div>
+  <div class="fb wrong"><p>Compute the numerator and denominator: for <code>[3, 4]</code> and <code>[6, 8]</code>, dot product is <code>18 + 32 = 50</code>, lengths are <code>5</code> and <code>10</code>, so <code>50 / (5 * 10) = 1.0</code>. For <code>[-3, -4]</code>, dot product is <code>-25</code> and lengths are <code>5</code> and <code>5</code>, giving <code>-25 / 25 = -1.0</code>.</p></div>
+</div>
+
+<div class="check" id="check-zero-vector-cosine">
+  <p class="q">A silent 1-second audio chunk produces an all-zero feature vector <code>[0.0, 0.0, 0.0]</code>. You pass it into cosine similarity without a guard. What breaks?</p>
+  <div class="opts">
+    <button>Cosine similarity cleanly returns <code>0.0</code> because the dot product is <code>0.0</code></button>
+    <button data-correct>The denominator <code>||a||₂ · ||b||₂</code> is <code>0.0</code>, causing <code>ZeroDivisionError</code> in Python or <code>NaN</code> in NumPy</button>
+    <button>Cosine similarity returns <code>-1.0</code> because silence is opposite to speech</button>
+  </div>
+  <div class="fb right"><p>Exactly right! A zero-length arrow has no angle, so <code>0.0 / 0.0</code> is undefined — guard zero norms explicitly before dividing.</p></div>
+  <div class="fb wrong"><p>Check the denominator of <code>(a · b) / (||a||₂ * ||b||₂)</code>: even though the numerator is <code>0.0</code>, the denominator is also <code>0.0</code>, which crashes plain Python and silently poisons downstream NumPy arrays with <code>NaN</code>.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s5"><span class="sec-num">5</span>The 1-to-1 bridge from plain Python lists to NumPy arrays</h2>
+
+<p>Everything you wrote above in pure Python works on 2-element or 100-element lists. Now scale to a real embedding vector of <code>100,000</code> floats — or a single Gemma 4 layer multiplying millions of floats. Plain Python loops crawl because every number in a Python <code>list</code> is a separate boxed heap object whose type Python checks on every single loop iteration.</p>
+
+<p><b>NumPy</b> stores an <code>ndarray</code> as one contiguous block of raw C floats in memory (8 bytes each for <code>float64</code>, 4 bytes for <code>float32</code>) and executes the loop inside compiled C/SIMD instructions — typically <b>50× to 100× faster</b> than a Python <code>for</code> loop while shrinking 3 lines of Python into 3 characters:</p>
+
+<pre><code>import numpy as np
+
+u = np.array([1.0, 2.0, 3.0])
+v = np.array([4.0, 5.0, 6.0])
+
+add_uv = u + v                    # array([5., 7., 9.])
+scaled = 2.0 * u                  # array([2., 4., 6.])
+dot_uv = u @ v                    # 32.0   (same as np.dot(u, v))
+length = np.linalg.norm(u)        # 3.741657...
+cos_uv = (u @ v) / (np.linalg.norm(u) * np.linalg.norm(v))</code></pre>
+
+<div class="figure">
+  <div id="viz-py-vs-np"></div>
+  <div class="cap">Switch vector length <code>N</code> from <code>100</code> to <code>1,000,000</code> to compare what happens inside a plain Python <code>list</code> loop vs. a contiguous NumPy <code>ndarray</code>. Notice why NumPy's setup cost disappears once <code>N</code> passes a few thousand elements.</div>
+</div>
+
+<div class="callout bad">
+  <b>Classic Python-to-NumPy trap (<code>+</code> and <code>*</code> change meaning!):</b> On plain Python <code>list</code>s, <code>[1, 2] + [3, 4]</code> <b>concatenates</b> into <code>[1, 2, 3, 4]</code>, and <code>2 * [1, 2]</code> <b>repeats</b> into <code>[1, 2, 1, 2]</code>. On NumPy arrays, <code>np.array([1, 2]) + np.array([3, 4])</code> adds <b>element-by-element</b> to give <code>array([4, 6])</code>, and <code>2 * np.array([1, 2])</code> scales to <code>array([2, 4])</code>. Accidentally passing a plain Python list into a function expecting a NumPy array silently doubles the length instead of adding!
+</div>
+
+<div class="check" id="check-list-vs-numpy-ops">
+  <p class="q">What do <code>[1, 2] + [3, 4]</code> (Python lists) and <code>np.array([1, 2]) + np.array([3, 4])</code> (NumPy arrays) produce?</p>
+  <div class="opts">
+    <button>Both produce <code>[4, 6]</code></button>
+    <button data-correct>Python lists produce <code>[1, 2, 3, 4]</code> (concatenation); NumPy arrays produce <code>array([4, 6])</code> (element-wise addition)</button>
+    <button>Python lists raise <code>TypeError</code>; NumPy arrays produce <code>array([4, 6])</code></button>
+  </div>
+  <div class="fb right"><p>Sharp eye! Always convert inputs with <code>np.asarray(x, dtype=float)</code> at the top of a NumPy helper if callers might pass plain Python lists.</p></div>
+  <div class="fb wrong"><p>In Python, <code>+</code> on sequences joins them end-to-end (just like <code>"ab" + "cd" == "abcd"</code>). NumPy overrides <code>__add__</code> (the exact hook from <code>00.08</code>!) to perform element-wise math instead.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s6"><span class="sec-num">6</span>1-to-1 ML bridge, production gotchas, and when NOT to use cosine</h2>
+
+<div class="callout warn">
+  <b>Where the Flavor Compass analogy breaks:</b> Real ML vectors do not stop at 2 or 3 positive human-named axes. Gemma 4 token embeddings live in <b>2,048 to 5,376 dimensions</b>, voice-cloning speaker embeddings live in <b>192 to 512 dimensions</b>, coordinates can be negative, and individual slots rarely correspond to one English label. Yet every formula in this chapter — <code>L1</code>, <code>L2</code>, Euclidean distance, dot product, and cosine similarity — works identically in 2D and 5,376D without changing a single line of code.
+</div>
+
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Concept in <code>01.01</code></th><th>Plain Python</th><th>NumPy</th><th>Where It Appears in Capstone 1 &amp; 2</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Vector addition</td><td><code>[a + b for a, b in zip(u, v)]</code></td><td><code>u + v</code></td><td>Residual connections (<code>x + layer(x)</code>) in every Transformer block</td></tr>
+    <tr><td><code>L2</code> norm</td><td><code>math.sqrt(sum(x*x for x in v))</code></td><td><code>np.linalg.norm(v)</code></td><td>Gradient clipping &amp; RMSNorm weight scaling</td></tr>
+    <tr><td>Dot product</td><td><code>sum(a * b for a, b in zip(u, v))</code></td><td><code>u @ v</code></td><td>Attention query-key scores (<code>Q @ K.T</code>) &amp; every linear layer</td></tr>
+    <tr><td>Cosine similarity</td><td><code>dot(u, v) / (l2(u) * l2(v))</code></td><td><code>(u @ v) / (norm(u) * norm(v))</code></td><td>RAG document retrieval &amp; cloned-voice speaker similarity eval</td></tr>
+  </tbody>
+</table></div>
+
+<h3>Three production gotchas to catch early</h3>
 <ol>
-  <li><b>A vector is just a Python list of measurements</b> — Concrete 2D/3D examples you can plot and trace by hand.</li>
-  <li><b>Adding, scaling, length &amp; distance</b> — Computing <code>L1</code>/<code>L2</code> norms, unit vectors, and Euclidean distance with the exact <code>zip</code> + <code>sum</code> idioms from Subject 00.</li>
-  <li><b>Dot product &amp; cosine similarity</b> — Why raw dot products blend length with direction, and why dividing by lengths compares pure angle.</li>
-  <li><b>The side-by-side bridge to NumPy</b> — Turning <code>[a + b for a, b in zip(u, v)]</code> into <code>u + v</code> and <code>sum(a * b ...)</code> into <code>u @ v</code>, and timing the 50–100× speedup on 100,000 numbers.</li>
-  <li><b>Exercises</b> — Solve <code>vector_math.py</code> locally with <code>pytest</code>.</li>
+  <li><b>Floating-point drift past <code>1.0</code>:</b> In <code>float32</code>, <code>cos(u, u)</code> can compute as <code>1.0000001</code>. Passing that straight into <code>math.acos()</code> crashes with <code>ValueError: math domain error</code> — always clamp with <code>max(-1.0, min(1.0, score))</code> before taking an angle.</li>
+  <li><b>Silent length mismatch in plain Python:</b> Remember <code>00.04</code>: <code>zip([1, 2, 3], [4, 5])</code> quietly drops the <code>3</code>. NumPy protects you with <code>ValueError: operands could not be broadcast together</code>, whereas plain Python helpers must check <code>len(a) != len(b)</code> explicitly.</li>
+  <li><b>Dot product vs. cosine inside Transformers:</b> Retrieval indexes normalize vectors so long documents don't win by length. Inside Transformer self-attention (Stage 2), models intentionally use the <em>scaled dot product</em> (<code>(q · k) / sqrt(d)</code>) so the model can use vector magnitude to signal stronger confidence when needed.</li>
 </ol>
+
+<h3>When NOT to use cosine similarity</h3>
+<ul>
+  <li><b>When magnitude carries real meaning:</b> Comparing audio frame energy/loudness, raw token counts, or unnormalized model confidence logits — cosine treats whisper <code>[0.01, 0.01]</code> and shout <code>[10.0, 10.0]</code> as <code>1.00</code> identical! Use <code>L2</code> distance or dot product instead.</li>
+  <li><b>Tiny 2–10 element lists in hot Python glue code:</b> Creating a fresh <code>np.array([x, y])</code> has a ~1 microsecond wrapper cost; for a 2D point loop of 5 items, plain Python math is faster than converting back and forth to NumPy.</li>
+</ul>
+
+<div class="check" id="check-when-not-cosine">
+  <p class="q">You are building a voice-activity detector that compares a whisper frame <code>[0.02, 0.02]</code> against a loud speech frame <code>[2.0, 2.0]</code>. Why is cosine similarity the wrong metric here?</p>
+  <div class="opts">
+    <button>Cosine similarity crashes on decimals smaller than <code>1.0</code></button>
+    <button>Cosine similarity returns <code>0.0</code> whenever coordinates are equal</button>
+    <button data-correct>Cosine similarity strips out length and returns <code>1.0</code> for both, hiding the 100× loudness difference</button>
+  </div>
+  <div class="fb right"><p>Exactly! Both vectors point along the exact same 45° diagonal, so cosine calls them identical (<code>1.0</code>). When loudness/magnitude matters, measure <code>L2</code> norm or Euclidean distance instead.</p></div>
+  <div class="fb wrong"><p>Check the formula: <code>[2.0, 2.0] = 100 * [0.02, 0.02]</code>. Because cosine divides by both arrow lengths, any positive multiple of a vector gives <code>cos = 1.0</code> — erasing volume completely.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="summary"><span class="sec-num">✓</span>What to remember</h2>
+<ol>
+  <li><b>A vector is a fixed-length coordinate list:</b> addition moves tip-to-tail, scaling by <code>k</code> stretches length by <code>|k|</code> (and flips 180° if <code>k &lt; 0</code>).</li>
+  <li><b>Never sum raw signed differences for distance:</b> use <code>L1</code> (<code>sum(|x|)</code>) for city-block distance or <code>L2</code> (<code>sqrt(sum(x²))</code>) for straight-line distance.</li>
+  <li><b>Dot product <code>a · b</code> blends angle and length:</b> <code>&gt; 0</code> same direction, <code>0</code> orthogonal (90°), <code>&lt; 0</code> opposite — and stretching one vector by <code>5×</code> multiplies the dot product by <code>5×</code>.</li>
+  <li><b>Cosine similarity isolates pure direction:</b> <code>(a · b) / (||a||₂ · ||b||₂)</code> lives in <code>[-1.0, 1.0]</code>, requires guarding zero vectors, and should be avoided when magnitude matters.</li>
+  <li><b>NumPy is the 1-to-1 C-speed version of your Python loops:</b> <code>u + v</code>, <code>k * u</code>, and <code>u @ v</code> operate element-wise on packed memory — never mix plain Python lists (where <code>+</code> concatenates) with NumPy arrays.</li>
+</ol>
+
+<div class="review" id="review"></div>
+
+<!-- ============================================================ -->
+<h2 id="exercises"><span class="sec-num">✎</span>Exercises</h2>
+
+<div class="exercise">
+  <div class="tier core">Core · local CPU code (pytest)</div>
+  <h4>Implement <code>vector_math.py</code></h4>
+  <p>Open <a href="../../../../exercises/01-matrices-and-gpus/vector_math.py"><code>vector_math.py</code></a> and implement <code>vec_add</code>, <code>vec_scale</code>, <code>l1_norm</code>, <code>l2_norm</code>, <code>euclidean_distance</code>, <code>dot_product</code>, and <code>cosine_similarity</code> in plain Python (remembering empty/mismatched-length and zero-norm guards). Answer the three <em>Say it out loud</em> prompts at the top of the file, then run:</p>
+  <pre class="plain"><code>python3 -m pytest -k vector_math</code></pre>
+</div>
 
 <nav class="chapter-nav">
   <a href="../../00-python-for-ml/concepts/classes-dunders-and-batches.html"><small>← Phase 0A</small>Classes, magic methods &amp; batched generators for ML</a>
@@ -50,14 +422,184 @@
 
 </main>
 <script>
-document.querySelectorAll("[data-copy]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const txt = btn.getAttribute("data-copy");
-    const done = () => { const o = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = o), 1400); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done);
-    else { const ta = document.createElement("textarea"); ta.value = txt; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); done(); }
-  });
-});
+(function () {
+  /* ---- Widget 1: Interactive 2D Dot Product & Cosine Compass (#viz-dot-compass) ---- */
+  (function () {
+    const host = document.getElementById("viz-dot-compass");
+    if (!host || !window.V) return;
+
+    const ax = 1.0, ay = 0.0; // reference arrow a = [1, 0] (length 1) -> clean angle intuition
+    let angleDeg = 37;
+    let scale = 2.0;
+
+    const presets = [
+      { label: "Same (0°)", deg: 0, s: 1.5 },
+      { label: "53° Partial (3,4)", deg: 53, s: 5.0 },
+      { label: "90° Orthogonal", deg: 90, s: 2.5 },
+      { label: "Opposite (180°)", deg: 180, s: 2.0 },
+      { label: "Giant Pitcher (5×)", deg: 30, s: 5.0 }
+    ];
+
+    const wrap = V.el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const btnRow = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
+    const btns = [];
+
+    const mainGrid = V.el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:center" });
+
+    // SVG compass
+    const svg = V.s("svg", { class: "viz", viewBox: "0 0 280 240", role: "img", "aria-label": "Interactive 2D vector compass showing fixed vector a and adjustable vector b" });
+    const cx = 140, cy = 120, pxPerUnit = 20;
+
+    // Controls + KPI panel
+    const right = V.el("div", { style: "display:flex;flex-direction:column;gap:10px" });
+    const angLabel = V.el("div", { class: "small muted" });
+    const angSlider = V.el("input", { type: "range", min: "0", max: "180", step: "1", value: String(angleDeg), style: "width:100%;accent-color:var(--accent)" });
+    const lenLabel = V.el("div", { class: "small muted" });
+    const lenSlider = V.el("input", { type: "range", min: "0.5", max: "5.0", step: "0.5", value: String(scale), style: "width:100%;accent-color:var(--ok)" });
+
+    const kpiGrid = V.el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px" });
+    const kpiDot = V.el("div", { style: "padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)" });
+    const kpiCos = V.el("div", { style: "padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)" });
+    kpiGrid.append(kpiDot, kpiCos);
+    const verdict = V.el("div", { style: "padding:8px 10px;border-radius:8px;font-size:0.86rem;border:1px solid var(--border)" });
+
+    right.append(angLabel, angSlider, lenLabel, lenSlider, kpiGrid, verdict);
+    mainGrid.append(svg, right);
+    wrap.append(btnRow, mainGrid);
+    host.append(wrap);
+
+    function paint() {
+      const rad = (angleDeg * Math.PI) / 180;
+      const bx = scale * Math.cos(rad);
+      const by = scale * Math.sin(rad);
+      const dotVal = ax * bx + ay * by;
+      const cosVal = Math.cos(rad);
+
+      btns.forEach((b, idx) => {
+        const pr = presets[idx];
+        const active = Math.abs(pr.deg - angleDeg) < 1 && Math.abs(pr.s - scale) < 0.05;
+        b.className = active ? "btn primary" : "btn";
+      });
+
+      angLabel.innerHTML = `Angle <b>θ</b> between <code>a</code> and <code>b</code>: <b>${angleDeg}°</b>`;
+      lenLabel.innerHTML = `Length <b>||b||₂</b>: <b>${scale.toFixed(1)}</b>  (<code>b = [${bx.toFixed(2)}, ${by.toFixed(2)}]</code>)`;
+
+      // Redraw SVG
+      svg.replaceChildren();
+      svg.append(
+        V.s("rect", { x: 6, y: 6, width: 268, height: 228, rx: 10, fill: "var(--surface)", stroke: "var(--border-strong)", "stroke-width": 1.4 }),
+        V.s("circle", { cx, cy, r: pxPerUnit, fill: "none", stroke: "var(--border)", "stroke-dasharray": "3 3" }),
+        V.s("circle", { cx, cy, r: pxPerUnit * 3, fill: "none", stroke: "var(--border)", "stroke-dasharray": "3 3" }),
+        V.s("circle", { cx, cy, r: pxPerUnit * 5, fill: "none", stroke: "var(--border)", "stroke-dasharray": "3 3" }),
+        V.s("line", { x1: 20, y1: cy, x2: 260, y2: cy, stroke: "var(--border-strong)", "stroke-width": 1.2 }),
+        V.s("line", { x1: cx, y1: 18, x2: cx, y2: 222, stroke: "var(--border-strong)", "stroke-width": 1.2 })
+      );
+
+      // Draw projection dashed line from b tip to x-axis
+      const bxPx = cx + bx * pxPerUnit;
+      const byPx = cy - by * pxPerUnit;
+      const axPx = cx + ax * pxPerUnit;
+
+      svg.append(
+        V.s("line", { x1: bxPx, y1: byPx, x2: bxPx, y2: cy, stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "3 3" }),
+        V.s("line", { x1: cx, y1: cy, x2: bxPx, y2: cy, stroke: dotVal > 0.05 ? "var(--ok)" : dotVal < -0.05 ? "var(--bad)" : "var(--warn)", "stroke-width": 3, opacity: "0.45" }),
+        V.s("line", { x1: cx, y1: cy, x2: axPx, y2: cy, stroke: "var(--accent)", "stroke-width": 3.5 }),
+        V.s("circle", { cx: axPx, cy, r: 4, fill: "var(--accent)" }),
+        V.s("text", { x: axPx + 4, y: cy + 16, "font-family": "var(--mono)", "font-size": 11, "font-weight": 700, fill: "var(--accent)" }, "a=[1,0]"),
+        V.s("line", { x1: cx, y1: cy, x2: bxPx, y2: byPx, stroke: "var(--ok)", "stroke-width": 2.8 }),
+        V.s("circle", { cx: bxPx, cy: byPx, r: 4.5, fill: "var(--ok)" }),
+        V.s("text", { x: Math.min(230, Math.max(16, bxPx + 6)), y: Math.max(24, byPx - 6), "font-family": "var(--mono)", "font-size": 11, "font-weight": 700, fill: "var(--ok)" }, "b"),
+        V.s("circle", { cx, cy, r: 3.5, fill: "var(--text-strong)" })
+      );
+
+      const dotSign = dotVal > 0.05 ? "var(--ok)" : dotVal < -0.05 ? "var(--bad)" : "var(--warn)";
+      kpiDot.innerHTML = `<div class="small muted">Dot product <code>a · b</code></div><div style="font:700 1.15rem var(--mono);color:${dotSign}">${dotVal >= 0 ? "+" : ""}${dotVal.toFixed(2)}</div>`;
+      kpiCos.innerHTML = `<div class="small muted">Cosine <code>cos(θ)</code></div><div style="font:700 1.15rem var(--mono);color:var(--accent)">${cosVal >= 0 ? "+" : ""}${cosVal.toFixed(2)}</div>`;
+
+      if (Math.abs(dotVal) < 0.05) {
+        verdict.style.background = "var(--warn-soft)";
+        verdict.style.borderColor = "var(--warn)";
+        verdict.innerHTML = `<b>Orthogonal (90°):</b> Zero overlap — stretching <code>b</code> never moves <code>a · b</code> off <code>0.00</code>.`;
+      } else if (dotVal > 0) {
+        verdict.style.background = "var(--ok-soft)";
+        verdict.style.borderColor = "var(--ok)";
+        verdict.innerHTML = `<b>Same hemisphere (&lt;90°):</b> Drag <b>||b||₂</b> — notice <code>a · b</code> scales with length while <code>cos(θ)</code> stays locked at <code>${cosVal.toFixed(2)}</code>.`;
+      } else {
+        verdict.style.background = "var(--bad-soft)";
+        verdict.style.borderColor = "var(--bad)";
+        verdict.innerHTML = `<b>Opposing hemisphere (&gt;90°):</b> Both <code>a · b</code> and <code>cos(θ)</code> turn negative.`;
+      }
+    }
+
+    presets.forEach((pr) => {
+      const b = V.el("button", { type: "button", class: "btn" }, pr.label);
+      b.addEventListener("click", () => {
+        angleDeg = pr.deg;
+        scale = pr.s;
+        angSlider.value = String(angleDeg);
+        lenSlider.value = String(scale);
+        paint();
+      });
+      btns.push(b);
+      btnRow.append(b);
+    });
+
+    angSlider.addEventListener("input", () => { angleDeg = Number(angSlider.value); paint(); });
+    lenSlider.addEventListener("input", () => { scale = Number(lenSlider.value); paint(); });
+    paint();
+  })();
+
+  /* ---- Widget 2: Python Loop vs. NumPy Contiguous Buffer (#viz-py-vs-np) ---- */
+  (function () {
+    const host = document.getElementById("viz-py-vs-np");
+    if (!host || !window.V) return;
+
+    const sizes = [
+      { label: "N = 100", n: 100, pyUs: 6.5, npUs: 1.4, pyMem: "3.6 KB (boxed pointers)", npMem: "0.8 KB (packed float64)" },
+      { label: "N = 10,000", n: 10000, pyUs: 580, npUs: 7.5, pyMem: "360 KB (10k PyFloat objects)", npMem: "80 KB (1 C buffer)" },
+      { label: "N = 1,000,000", n: 1000000, pyUs: 62000, npUs: 720, pyMem: "36 MB (1M heap objects)", npMem: "8 MB (1 contiguous buffer)" }
+    ];
+    let cur = 1;
+
+    const wrap = V.el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const row = V.el("div", { style: "display:flex;flex-wrap:wrap;gap:8px" });
+    const btns = [];
+    const body = V.el("div", { style: "display:flex;flex-direction:column;gap:10px" });
+    wrap.append(row, body);
+    host.append(wrap);
+
+    function fmtUs(us) {
+      return us >= 1000 ? `${(us / 1000).toFixed(2)} ms` : `${us.toFixed(1)} µs`;
+    }
+
+    function paint() {
+      const s = sizes[cur];
+      btns.forEach((b, i) => { b.className = i === cur ? "btn primary" : "btn"; });
+      const speedup = (s.pyUs / s.npUs).toFixed(0);
+      const npPct = Math.max(2, Math.round((s.npUs / s.pyUs) * 100));
+
+      body.replaceChildren(
+        V.el("div", { style: "display:flex;flex-direction:column;gap:6px" },
+          V.el("div", { class: "small" }, `Plain Python `, V.el("code", {}, "sum(a*b for a, b in zip(u, v))"), `: `, V.el("b", {}, fmtUs(s.pyUs)), ` · `, V.el("span", { class: "muted" }, s.pyMem)),
+          V.el("div", { style: "height:22px;border-radius:6px;background:var(--surface-2);overflow:hidden;border:1px solid var(--border)" },
+            V.el("div", { style: "width:100%;height:100%;background:var(--warn);color:var(--on-accent);font:700 0.78rem/22px var(--mono);padding-left:8px" }, "Python loop (100%)")),
+          V.el("div", { class: "small", style: "margin-top:4px" }, `NumPy `, V.el("code", {}, "u @ v"), `: `, V.el("b", {}, fmtUs(s.npUs)), ` · `, V.el("span", { class: "muted" }, s.npMem)),
+          V.el("div", { style: "height:22px;border-radius:6px;background:var(--surface-2);overflow:hidden;border:1px solid var(--border)" },
+            V.el("div", { style: `width:${npPct}%;min-width:64px;height:100%;background:var(--ok);color:var(--on-accent);font:700 0.78rem/22px var(--mono);padding-left:8px;white-space:nowrap` }, `${speedup}× faster`))
+        ),
+        V.el("div", { class: "small muted" }, `Representative CPython 3.12 vs. NumPy CPU timings on float64 dot products. At N = ${s.n.toLocaleString()}, NumPy avoids ${s.n.toLocaleString()} Python type-dispatch checks and processes packed floats with CPU SIMD instructions.`)
+      );
+    }
+
+    sizes.forEach((s, idx) => {
+      const b = V.el("button", { type: "button", class: "btn" }, s.label);
+      b.addEventListener("click", () => { cur = idx; paint(); });
+      btns.push(b);
+      row.append(b);
+    });
+    paint();
+  })();
+})();
 </script>
 </body>
 </html>
